@@ -209,7 +209,7 @@
     while (unlimBuilder.nodes.length - car.nearestArrayIdx < 420) {
       const secId = unlimNextSectorId++;
       const tier = Math.floor((secId - 1) / 5);
-      const targetHW = Math.max(80, 116 - tier * 6);
+      const targetHW = Math.max(80, 116 - tier * 2.5);
       const sharpness = Math.min(1.34, 1.0 + tier * 0.065);
       unlimBuilder.appendModularSector(drawFromSectorBag(), secId, targetHW, sharpness);
     }
