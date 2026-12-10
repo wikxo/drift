@@ -13,6 +13,7 @@
       this.ctx = null;
       this.muted = false;
       this.initialized = false;
+      this.noiseBuf = null;
     }
 
     init() {
@@ -49,14 +50,15 @@
       this.engineOsc1.start();
       this.engineOsc2.start();
 
-      // Filtered White-Noise Tire Screech
+      // Shared White-Noise Buffer
       const bufSize = this.ctx.sampleRate * 2;
-      const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-      const data = noiseBuf.getChannelData(0);
+      this.noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
 
+      // Filtered White-Noise Tire Screech
       const noiseSrc = this.ctx.createBufferSource();
-      noiseSrc.buffer = noiseBuf;
+      noiseSrc.buffer = this.noiseBuf;
       noiseSrc.loop = true;
 
       this.screechFilter = this.ctx.createBiquadFilter();
@@ -78,6 +80,24 @@
       this.screechGain.connect(this.master);
       noiseSrc.start();
 
+      // Ambient Midnight Rain Loop
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = this.noiseBuf;
+      rainSrc.loop = true;
+
+      const rainFilter = this.ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 2400;
+      rainFilter.Q.value = 0.7;
+
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0;
+
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(this.rainGain);
+      this.rainGain.connect(this.master);
+      rainSrc.start();
+
       this.initialized = true;
     }
 
@@ -89,9 +109,11 @@
       return this.muted;
     }
 
-    update(rpmNorm, throttle, slipIntensity, active) {
+    update(rpmNorm, throttle, slipIntensity, active, isRain = false) {
       if (!this.initialized || !this.ctx) return;
       const t = this.ctx.currentTime;
+
+      this.rainGain.gain.setTargetAtTime(isRain ? 0.045 : 0, t, 0.15);
 
       if (!active) {
         this.engineGain.gain.setTargetAtTime(0, t, 0.08);
@@ -109,8 +131,61 @@
       this.engineGain.gain.setTargetAtTime(engVol, t, 0.05);
 
       const slip = Math.min(1, Math.max(0, slipIntensity));
-      this.screechFilter.frequency.setTargetAtTime(1060 + slip * 410, t, 0.04);
-      this.screechGain.gain.setTargetAtTime(slip * 0.21, t, 0.035);
+      // Wet asphalt lowers screech pitch & softens volume into a hiss
+      const screechFreq = isRain ? (820 + slip * 260) : (1060 + slip * 410);
+      const screechVol = isRain ? (slip * 0.14) : (slip * 0.21);
+      this.screechFilter.frequency.setTargetAtTime(screechFreq, t, 0.04);
+      this.screechGain.gain.setTargetAtTime(screechVol, t, 0.035);
+    }
+
+    playBackfire() {
+      if (!this.initialized || !this.ctx || this.muted || !this.noiseBuf) return;
+      const t = this.ctx.currentTime;
+
+      // Low exhaust pop thump
+      const osc = this.ctx.createOscillator();
+      const oscGain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(125, t);
+      osc.frequency.exponentialRampToValueAtTime(38, t + 0.085);
+      oscGain.gain.setValueAtTime(0.28, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(oscGain);
+      oscGain.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.095);
+
+      // Crackle burst
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.value = 680;
+      flt.Q.value = 1.6;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.24, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(this.master);
+      src.start(t, Math.random() * 1.2, 0.12);
+    }
+
+    playGutterClunk() {
+      if (!this.initialized || !this.ctx || this.muted) return;
+      const t = this.ctx.currentTime;
+
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(165, t);
+      osc.frequency.exponentialRampToValueAtTime(58, t + 0.12);
+      g.gain.setValueAtTime(0.32, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.14);
     }
 
     playCrash(intensity = 1) {
@@ -309,7 +384,7 @@
   // Build Fixed Mode A Course: MT. AKINA PASS (Driving Upward)
   function buildFixedTimeAttackTrack() {
     const tb = new TrackBuilder();
-    const hw = 114; // Slightly wider asphalt for big, accessible drift angles
+    const hw = 114;
     tb.reset(hw);
 
     tb.appendSegment(440, 0, 0, 'AKINA START GATE', hw, true);
