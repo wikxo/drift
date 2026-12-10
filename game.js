@@ -1,12 +1,19 @@
 (function () {
   'use strict';
-
-  const {
-    NODE_STEP, PASS_AXIS, COURSE_ORDER, SECTOR_POOL,
-    TougeAudio, TrackBuilder, getCourse
+const {
+    NODE_STEP, PASS_AXIS, SECTOR_POOL,
+    TougeAudio, TrackBuilder
   } = window.TougeCore;
-
-  // 120Hz sub-stepped physics + full camera/car sub-frame interpolation
+  const COURSE_ORDER = window.TougeCore.COURSE_ORDER || ['AKINA'];
+  const getCourse = window.TougeCore.getCourse || function () {
+    const t = window.TougeCore.buildFixedTimeAttackTrack();
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of t.nodes) {
+      if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y; if (n.y > maxY) maxY = n.y;
+    }
+    return { ...t, id: 'AKINA', name: 'MT. AKINA', tag: 'INITIAL D', category: 'TOUGE', hasGutters: true, bounds: { minX, maxX, minY, maxY } };
+  };
   const FIXED_DT = 1 / 120;
   const GHOST_STRIDE = 2; // 60Hz ghost frames
   const MODE_TA = 'TIME_ATTACK';
