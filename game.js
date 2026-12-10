@@ -558,7 +558,7 @@
     const preSlip = prevSpeed > 25 ? Math.atan2(curVL, Math.abs(curVF) + 12) : 0;
     const absPreSlip = Math.abs(preSlip);
 
-    // 2. Angular Dynamics: Gentle Straight-Line Sensitivity + Easy Drift Initiation + Anti-Spinout
+    // 2. Angular Dynamics: Gentle Straight-Line Sensitivity + Snappy Handbrake Drift + Anti-Spinout
     const maxSpeed = 750;
     const speedTurnFactor = Math.min(1, Math.abs(curVF) / 130);
     const revSign = curVF >= -10 ? 1 : -1;
@@ -568,7 +568,7 @@
     let turnRate = 1.98 * highSpeedCalm;
 
     if (brakeInput > 0 && curVF > 90) turnRate *= 1.14; // Front bite on brake turn-in
-    if (handbrake && curVF > 80) turnRate *= 1.36;      // Crisp yaw initiation on handbrake
+    if (handbrake && curVF > 70) turnRate *= 1.75;      // Strong yaw initiation on handbrake
 
     // Detect steering into the slide vs counter-steering out of the slide
     // Note: turning left (shapedSteer < 0) kicks rear right (curVL > 0, preSlip > 0)
@@ -578,35 +578,88 @@
     let steerYawCmd = shapedSteer * turnRate * speedTurnFactor * revSign;
 
     if (isSteeringIntoSlide) {
-      // Soft-cap inward rotation as drift angle approaches ~48 deg (0.84 rad) so holding steer won't spin you out!
-      const angleHoldCap = Math.max(0.12, 1.0 - Math.pow(absPreSlip / 0.88, 1.8));
+      // Allow much deeper angles (~65 deg) while holding handbrake, ~50 deg otherwise
+      const maxHoldAngle = handbrake ? 1.18 : 0.92;
+      const minFloor = handbrake ? 0.22 : 0.12;
+      const angleHoldCap = Math.max(minFloor, 1.0 - Math.pow(absPreSlip / maxHoldAngle, 1.8));
       steerYawCmd *= angleHoldCap;
     } else if (isCounterSteering) {
       // Smooth, predictable counter-steer authority without violent whiplash
       steerYawCmd *= 0.92;
     }
 
-    // Easy flick / power-over drift initiation when holding firm steer at speed
+    // Handbrake tail-whip & power-over initiation
     let driftKick = 0;
-    if (handbrake && Math.abs(shapedSteer) > 0.12 && prevSpeed > 110) {
-      driftKick = shapedSteer * 0.85 * Math.max(0.2, 1 - absPreSlip / 0.85);
+    if (handbrake && Math.abs(shapedSteer) > 0.1 && prevSpeed > 90) {
+      driftKick = shapedSteer * 1.85 * Math.max(0.25, 1 - absPreSlip / 1.12);
     } else if (Math.abs(car.steer) > 0.58 && curVF > 210 && absPreSlip < 0.48) {
       driftKick = shapedSteer * 0.36; // Effortless no-handbrake entry into sweepers!
     }
 
-    // Self-aligning caster assist keeps slides stable and catches extreme angles automatically
+    // Self-aligning caster assist (heavily reduced during handbrake so it doesn't fight initiation)
     let casterAssist = 0;
     if (absPreSlip > 0.12 && prevSpeed > 80) {
-      const baseCaster = absPreSlip > 0.82 ? 2.65 : 1.08;
-      // Avoid double-stacking full caster on top of strong manual counter-steer (prevents tank-slappers)
+      const overRotated = absPreSlip > (handbrake ? 1.05 : 0.82);
+      const baseCaster = overRotated ? 2.65 : 1.08;
+      const hbScale = (handbrake && !overRotated) ? 0.22 : 1.0;
       const counterScale = isCounterSteering ? 0.55 : 1.0;
-      casterAssist = Math.sin(preSlip) * baseCaster * counterScale;
+      casterAssist = Math.sin(preSlip) * baseCaster * hbScale * counterScale;
     }
 
     const targetAngVel = steerYawCmd + driftKick + casterAssist;
-    const angResponse = handbrake ? 9.5 : 8.0;
+    const angResponse = handbrake ? 13.5 : 8.0; // Faster snap into drift angle on handbrake
     car.angVel += (targetAngVel - car.angVel) * Math.min(1, angResponse * dt);
     car.angle += car.angVel * dt;
+
+    // 3. Single-Pass Velocity Decomposition in New Heading Frame (Fixes sticky double-friction!)
+    const nfx = Math.cos(car.angle);
+    const nfy = Math.sin(car.angle);
+    const nrx = -nfy;
+    const nry = nfx;
+
+    let vForward = car.vx * nfx + car.vy * nfy;
+    let vLat = car.vx * nrx + car.vy * nry;
+
+    // 4. Longitudinal Acceleration, Drift Power Sustain & Braking
+    let accelF = 0;
+    car.braking = false;
+    car.handbraking = handbrake;
+
+    if (throttleInput > 0) {
+      const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.56;
+      // Slight RWD thrust boost while angled in a drift so slides carry speed smoothly through corners!
+      const driftThrustBoost = absPreSlip > 0.16 ? 1.15 : 1.0;
+      accelF += 590 * powerCurve * driftThrustBoost;
+    }
+    if (brakeInput > 0) {
+      if (vForward > 18) {
+        accelF -= 720;
+        car.braking = true;
+      } else {
+        accelF -= 280;
+      }
+    }
+    if (handbrake) {
+      accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.0, 135);
+      car.braking = true;
+    }
+
+    const drag = vForward * 0.32 + vForward * Math.abs(vForward) * 0.00037;
+    vForward = Math.max(-210, Math.min(800, vForward + (accelF - drag) * dt));
+
+    // 5. Smooth, Forgiving Lateral Tire Grip
+    const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
+    const absSlip = Math.abs(slipNow);
+    const hardCornering = Math.abs(car.steer) > 0.55 && vForward > 200;
+
+    let latGrip = 780; // Clean, planted straight-line grip
+    if (handbrake) {
+      latGrip = 245; // Loose enough to slide wide, enough front bite to actually turn
+    } else if (absSlip > 0.11 || hardCornering) {
+      const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
+      latGrip = 760 - slideBlend * 355; // Settles around ~405 px/s^2 for wide, buttery drifts
+      if (throttleInput > 0) latGrip -= 35; // Gas keeps the rear stepping out smoothly
+    }
 
     // 3. Single-Pass Velocity Decomposition in New Heading Frame (Fixes sticky double-friction!)
     const nfx = Math.cos(car.angle);
