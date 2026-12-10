@@ -464,7 +464,7 @@
     });
   }
 
-  // ==========================================================================
+ // ==========================================================================
   // 2. IROHAZAKA (Initial D Emperor Home - Relentless Tight Switchback Ladder)
   // ==========================================================================
   function buildIrohazakaTrack() {
@@ -475,14 +475,14 @@
 
     tb.appendSegment(420 + extraRear * NODE_STEP, 0, 0, 'AKECHIDAIRA SUMMIT', hw, true);
     tb.appendSegment(290, 1 / 260, 1, 'ENTRY DROP', hw, true);
-    tb.appendSegment(180, 0, 1, 'UPPER LEDGE', hw, false);
+    tb.appendSegment(220, 0, 1, 'UPPER LEDGE', hw, false);
 
-    // 7 relentless rhythmic 180-style switchbacks
+    // 7 relentless rhythmic switchbacks (spaced so hairpins never overlap)
     for (let i = 1; i <= 7; i++) {
       const dir = (i % 2 === 1) ? -1 : 1;
-      const rad = 184 + (i % 2) * 8;
-      tb.appendSegment(500, dir / rad, i + 1, `IROHA HAIRPIN #${i}`, hw, true);
-      tb.appendSegment(i === 4 ? 320 : 210, 0, i + 1, i === 4 ? 'BRIDGE JUMP CHUTE' : `DROP CHUTE #${i}`, hw, false);
+      const rad = 195 + (i % 2) * 10;
+      tb.appendSegment(460, dir / rad, i + 1, `IROHA HAIRPIN #${i}`, hw, true);
+      tb.appendSegment(i === 4 ? 360 : 280, 0, i + 1, i === 4 ? 'BRIDGE JUMP CHUTE' : `DROP CHUTE #${i}`, hw, false);
     }
 
     tb.appendSegment(240, -1 / 310, 9, 'VALLEY EXIT', hw, true);
@@ -496,7 +496,6 @@
       hasGutters: false
     });
   }
-
   // ==========================================================================
   // 3. USUI PASS (Initial D Impact Blue - Technical S-Bends + Iconic C-121)
   // ==========================================================================
