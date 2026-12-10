@@ -2,8 +2,8 @@
   'use strict';
 
   const NODE_STEP = 24; // Uniform centerline arc-length spacing in px
-  const PASS_AXIS = -Math.PI * 0.5; // -Y: Car drives UP the screen!
-  const MAX_REL_ANGLE = 1.33; // Keeps road flowing upward so switchbacks never overlap
+  const PASS_AXIS = -Math.PI * 0.5; // -Y: Car launches UP the screen
+  const MAX_REL_ANGLE = 1.33; // Used only for procedural Unlimited mode to prevent overlap
 
   // ==========================================================================
   // PROCEDURAL WEB AUDIO SYNTHESIZER
@@ -29,7 +29,6 @@
       this.master.gain.value = this.muted ? 0 : 0.40;
       this.master.connect(this.ctx.destination);
 
-      // Dual-Oscillator Engine Synth (supports both Twin-Cam JDM and F1 V10 scream)
       this.engineOsc1 = this.ctx.createOscillator();
       this.engineOsc1.type = 'sawtooth';
       this.engineOsc2 = this.ctx.createOscillator();
@@ -50,13 +49,11 @@
       this.engineOsc1.start();
       this.engineOsc2.start();
 
-      // Shared White-Noise Buffer
       const bufSize = this.ctx.sampleRate * 2;
       this.noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const data = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
 
-      // Filtered White-Noise Tire Screech
       const noiseSrc = this.ctx.createBufferSource();
       noiseSrc.buffer = this.noiseBuf;
       noiseSrc.loop = true;
@@ -80,7 +77,6 @@
       this.screechGain.connect(this.master);
       noiseSrc.start();
 
-      // Ambient Midnight Rain Loop
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = this.noiseBuf;
       rainSrc.loop = true;
@@ -123,7 +119,6 @@
 
       const baseFreq = (46 + rpmNorm * 146) * pitchScale;
       this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.025);
-      // F1 V10 adds a singing harmonic fifth instead of a sub-octave
       const harmRatio = pitchScale > 1.5 ? 1.498 : 0.502;
       this.engineOsc2.frequency.setTargetAtTime(baseFreq * harmRatio, t, 0.025);
 
@@ -223,10 +218,11 @@
   }
 
   // ==========================================================================
-  // C1-CONTINUOUS CLOTHOID / SPLINE TRACK BUILDER (UPWARD SCREEN FLOW)
+  // C1-CONTINUOUS CLOTHOID / SPLINE TRACK BUILDER
   // ==========================================================================
   class TrackBuilder {
-    constructor() {
+    constructor(clampAngle = true) {
+      this.clampAngle = clampAngle;
       this.reset(114);
     }
 
@@ -291,10 +287,12 @@
         this.curHalfWidth = startHW + (targetHalfWidth - startHW) * t;
 
         let nextAngle = this.curAngle + k * NODE_STEP;
-        const rel = nextAngle - PASS_AXIS;
-        if (Math.abs(rel) > 1.44) {
-          nextAngle = PASS_AXIS + Math.sign(rel) * 1.44;
-          this.curKappa = 0;
+        if (this.clampAngle) {
+          const rel = nextAngle - PASS_AXIS;
+          if (Math.abs(rel) > 1.44) {
+            nextAngle = PASS_AXIS + Math.sign(rel) * 1.44;
+            this.curKappa = 0;
+          }
         }
 
         const midAngle = 0.5 * (this.curAngle + nextAngle);
@@ -307,6 +305,15 @@
         this.pushNode(sectorId, sectorName, placeLamp);
       }
       this.curKappa = 0;
+    }
+
+    // Appends a turn by exact degrees (positive = right, negative = left) and radius
+    appendTurnDeg(deg, radius, sectorId, sectorName, targetHalfWidth = this.curHalfWidth, lampAtApex = true) {
+      const rad = (deg * Math.PI) / 180;
+      const dir = Math.sign(rad);
+      // Account for 0.78 effective integral factor from clothoid entry/exit tapers
+      const arcLen = Math.max(72, (Math.abs(rad) * radius) / 0.78);
+      this.appendSegment(arcLen, dir / radius, sectorId, sectorName, targetHalfWidth, lampAtApex);
     }
 
     pickTurnDir(deltaAngleMag) {
@@ -381,42 +388,18 @@
     }
   }
 
-  // Build Fixed Mode A Course: MT. AKINA PASS (Driving Upward)
-  function buildFixedTimeAttackTrack() {
-    const tb = new TrackBuilder();
-    const hw = 114;
-    const extraRearNodes = 18;
-    tb.reset(hw, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
+  function computeBounds(nodes) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+    return { minX, maxX, minY, maxY };
+  }
 
-    tb.appendSegment(440 + extraRearNodes * NODE_STEP, 0, 0, 'AKINA START GATE', hw, true);
-    tb.appendSegment(430, 1 / 430, 1, 'OPENING SWEEPER', hw, true);
-    tb.appendSegment(230, 0, 1, 'OPENING SWEEPER', hw, false);
-
-    tb.appendSegment(285, -1 / 270, 2, 'REDWOOD S-BENDS', hw, true);
-    tb.appendSegment(95, 0, 2, 'REDWOOD S-BENDS', hw, false);
-    tb.appendSegment(295, 1 / 260, 2, 'REDWOOD S-BENDS', hw, true);
-    tb.appendSegment(270, 0, 2, 'REDWOOD S-BENDS', hw, false);
-
-    tb.appendSegment(260, -1 / 320, 3, 'GUTTER APPROACH', hw, false);
-    tb.appendSegment(230, 0, 3, 'AKINA HAIRPIN #1', hw, false);
-    tb.appendSegment(520, -1 / 205, 3, 'AKINA HAIRPIN #1', hw, true);
-    tb.appendSegment(270, 0, 3, 'CHUTE', hw, false);
-
-    tb.appendSegment(530, 1 / 205, 4, 'AKINA HAIRPIN #2', hw, true);
-    tb.appendSegment(250, 0, 4, 'BRIDGE STRAIGHT', hw, false);
-
-    tb.appendSegment(270, -1 / 235, 5, 'DOUBLE APEX', hw, true);
-    tb.appendSegment(120, 0, 5, 'DOUBLE APEX', hw, false);
-    tb.appendSegment(270, -1 / 235, 5, 'DOUBLE APEX', hw, true);
-    tb.appendSegment(260, 0, 5, 'VALLEY DROP', hw, false);
-
-    tb.appendSegment(525, 1 / 200, 6, 'FINAL HAIRPIN #3', hw, true);
-    tb.appendSegment(230, 0, 6, 'SHORT CHUTE', hw, false);
-    tb.appendSegment(500, -1 / 205, 7, 'FINAL HAIRPIN #4', hw, true);
-
-    tb.appendSegment(270, 1 / 390, 8, 'FINISH BLAST', hw, true);
-    tb.appendSegment(1060, 0, 8, 'FINISH GATE', hw, true);
-
+  function finalizeCourse(tb, extraRearNodes, meta) {
     const startNodeIdx = 10 + extraRearNodes;
     const finishNodeIdx = tb.nodes.length - 36;
 
@@ -426,7 +409,9 @@
     tb.nodes[finishNodeIdx + 12].marker = 'END_BARRICADE';
 
     return {
+      ...meta,
       nodes: tb.nodes,
+      bounds: computeBounds(tb.nodes),
       startNodeIdx,
       finishNodeIdx,
       startS: tb.nodes[startNodeIdx].s,
@@ -434,9 +419,343 @@
     };
   }
 
+  // ==========================================================================
+  // 1. MT. AKINA (Initial D Classic - 5 Consecutive Hairpins + Gutter Hooks)
+  // ==========================================================================
+  function buildAkinaTrack() {
+    const tb = new TrackBuilder(true);
+    const hw = 114;
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    tb.appendSegment(440 + extraRear * NODE_STEP, 0, 0, 'AKINA START TOWER', hw, true);
+    tb.appendSegment(430, 1 / 430, 1, 'OPENING SWEEPER', hw, true);
+    tb.appendSegment(230, 0, 1, 'OPENING SWEEPER', hw, false);
+
+    tb.appendSegment(285, -1 / 270, 2, 'REDWOOD S-BENDS', hw, true);
+    tb.appendSegment(95, 0, 2, 'REDWOOD S-BENDS', hw, false);
+    tb.appendSegment(295, 1 / 260, 2, 'REDWOOD S-BENDS', hw, true);
+    tb.appendSegment(270, 0, 2, 'REDWOOD S-BENDS', hw, false);
+
+    tb.appendSegment(260, -1 / 320, 3, 'GUTTER APPROACH', hw, false);
+    tb.appendSegment(230, 0, 3, '5-HAIRPIN #1', hw, false);
+    tb.appendSegment(520, -1 / 205, 3, '5-HAIRPIN #1', hw, true);
+    tb.appendSegment(260, 0, 3, 'CHUTE #1', hw, false);
+
+    tb.appendSegment(530, 1 / 205, 4, '5-HAIRPIN #2', hw, true);
+    tb.appendSegment(260, 0, 4, 'CHUTE #2', hw, false);
+
+    tb.appendSegment(525, -1 / 202, 5, '5-HAIRPIN #3', hw, true);
+    tb.appendSegment(250, 0, 5, 'CHUTE #3', hw, false);
+
+    tb.appendSegment(525, 1 / 200, 6, '5-HAIRPIN #4', hw, true);
+    tb.appendSegment(230, 0, 6, 'SHORT CHUTE', hw, false);
+    tb.appendSegment(505, -1 / 205, 7, '5-HAIRPIN #5', hw, true);
+
+    tb.appendSegment(270, 1 / 390, 8, 'HOTEL FINISH BLAST', hw, true);
+    tb.appendSegment(1060, 0, 8, 'FINISH GATE', hw, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'AKINA',
+      name: 'MT. AKINA',
+      tag: 'INITIAL D // 5 HAIRPINS',
+      category: 'TOUGE',
+      hasGutters: true
+    });
+  }
+
+  // ==========================================================================
+  // 2. IROHAZAKA (Initial D Emperor Home - Relentless Tight Switchback Ladder)
+  // ==========================================================================
+  function buildIrohazakaTrack() {
+    const tb = new TrackBuilder(true);
+    const hw = 100; // Narrow, technical mountain ledges
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    tb.appendSegment(420 + extraRear * NODE_STEP, 0, 0, 'AKECHIDAIRA SUMMIT', hw, true);
+    tb.appendSegment(290, 1 / 260, 1, 'ENTRY DROP', hw, true);
+    tb.appendSegment(180, 0, 1, 'UPPER LEDGE', hw, false);
+
+    // 7 relentless rhythmic 180-style switchbacks
+    for (let i = 1; i <= 7; i++) {
+      const dir = (i % 2 === 1) ? -1 : 1;
+      const rad = 184 + (i % 2) * 8;
+      tb.appendSegment(500, dir / rad, i + 1, `IROHA HAIRPIN #${i}`, hw, true);
+      tb.appendSegment(i === 4 ? 320 : 210, 0, i + 1, i === 4 ? 'BRIDGE JUMP CHUTE' : `DROP CHUTE #${i}`, hw, false);
+    }
+
+    tb.appendSegment(240, -1 / 310, 9, 'VALLEY EXIT', hw, true);
+    tb.appendSegment(1040, 0, 9, 'CHUZENJI FINISH', hw, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'IROHAZAKA',
+      name: 'IROHAZAKA',
+      tag: 'INITIAL D // SWITCHBACKS',
+      category: 'TOUGE',
+      hasGutters: false
+    });
+  }
+
+  // ==========================================================================
+  // 3. USUI PASS (Initial D Impact Blue - Technical S-Bends + Iconic C-121)
+  // ==========================================================================
+  function buildUsuiTrack() {
+    const tb = new TrackBuilder(false);
+    const hw = 108;
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    tb.appendSegment(450 + extraRear * NODE_STEP, 0, 0, 'KARUIZAWA START', hw, true);
+    tb.appendTurnDeg(52, 310, 1, 'USUI S-BEND 1', hw, true);
+    tb.appendSegment(90, 0, 1, 'USUI S-BEND 1', hw, false);
+    tb.appendTurnDeg(-64, 290, 1, 'USUI S-BEND 2', hw, true);
+    tb.appendSegment(120, 0, 1, 'FOREST APPROACH', hw, false);
+
+    tb.appendTurnDeg(85, 250, 2, 'OLD BRIDGE BEND', hw, true);
+    tb.appendSegment(240, 0, 2, 'MEGANEBASHI STRAIGHT', hw, false);
+    tb.appendTurnDeg(-115, 215, 3, 'HAIRPIN CURVE 45', hw, true);
+    tb.appendSegment(220, 0, 3, 'C-121 APPROACH', hw, false);
+
+    // Famous C-121: Long sweeping double-apex wide exit corner
+    tb.appendTurnDeg(78, 410, 4, 'C-121 ENTRY', hw + 8, true);
+    tb.appendTurnDeg(68, 330, 4, 'C-121 LATE APEX', hw - 4, true);
+    tb.appendSegment(320, 0, 5, 'C-121 EXIT BLAST', hw, false);
+
+    tb.appendTurnDeg(-62, 275, 6, 'RHYTHM CHICANE L', hw, true);
+    tb.appendTurnDeg(62, 275, 6, 'RHYTHM CHICANE R', hw, true);
+    tb.appendSegment(140, 0, 6, 'FINAL APPROACH', hw, false);
+    tb.appendTurnDeg(-95, 230, 7, 'FINAL SWITCHBACK', hw, true);
+    tb.appendSegment(1050, 0, 8, 'YOKOKAWA FINISH', hw, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'USUI',
+      name: 'USUI PASS',
+      tag: 'INITIAL D // C-121 APEX',
+      category: 'TOUGE',
+      hasGutters: true
+    });
+  }
+
+  // ==========================================================================
+  // 4. NÜRBURGRING NORDSCHLEIFE ("The Green Hell" Point-to-Point Touristenfahrten)
+  // ==========================================================================
+  function buildNurburgringTrack() {
+    const tb = new TrackBuilder(false);
+    const hw = 120;
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    // Antoniusbuche / Tiergarten Launch
+    tb.appendSegment(520 + extraRear * NODE_STEP, 0, 0, 'TIERGARTEN LAUNCH', hw, true);
+
+    // Hatzenbach Esses
+    tb.appendTurnDeg(42, 340, 1, 'HATZENBACH', hw, true);
+    tb.appendTurnDeg(-52, 310, 1, 'HATZENBACH ESSES', hw, true);
+    tb.appendTurnDeg(46, 320, 1, 'HOCHEICHEN', hw, true);
+    tb.appendSegment(380, 0, 2, 'FLUGPLATZ CREST', hw, false);
+
+    // Schwedenkreuz fast kink into Aremberg right hairpin
+    tb.appendTurnDeg(-34, 620, 2, 'SCHWEDENKREUZ', hw, true);
+    tb.appendSegment(280, 0, 2, 'AREMBERG BRAKING', hw, false);
+    tb.appendTurnDeg(108, 245, 3, 'AREMBERG', hw, true);
+
+    // Fuchsröhre high-speed compression valley + Adenauer Forst chicane
+    tb.appendSegment(420, 0, 3, 'FUCHSRÖHRE', hw - 6, false);
+    tb.appendTurnDeg(-26, 540, 3, 'FUCHSRÖHRE DIP', hw - 6, true);
+    tb.appendSegment(260, 0, 3, 'ADENAUER CLIMB', hw, false);
+    tb.appendTurnDeg(-72, 230, 4, 'ADENAUER FORST L', hw - 8, true);
+    tb.appendTurnDeg(78, 225, 4, 'ADENAUER FORST R', hw - 8, true);
+
+    // Metzgesfeld, Kallenhard & Bergwerk
+    tb.appendSegment(260, 0, 4, 'METZGESFELD', hw, false);
+    tb.appendTurnDeg(-58, 360, 4, 'METZGESFELD SWEEP', hw, true);
+    tb.appendTurnDeg(96, 250, 5, 'KALLENHARD', hw, true);
+    tb.appendSegment(310, 0, 5, 'WEHRSEIFEN DROP', hw, false);
+    tb.appendTurnDeg(-88, 215, 5, 'WEHRSEIFEN', hw - 6, true);
+    tb.appendSegment(240, 0, 6, 'EX-MÜHLE', hw, false);
+    tb.appendTurnDeg(102, 255, 6, 'BERGWERK', hw, true);
+
+    // Kesselchen flat-out blast into the iconic 210-deg Karussell banked bowl!
+    tb.appendSegment(560, 0, 6, 'KESSELCHEN BLAST', hw + 4, false);
+    tb.appendTurnDeg(-32, 650, 6, 'MUTKURVE', hw, true);
+    tb.appendSegment(310, 0, 7, 'KLOSTERTHAL', hw, false);
+    tb.appendTurnDeg(65, 290, 7, 'STEILSTRECKEN APPR', hw, true);
+    tb.appendSegment(150, 0, 7, 'KARUSSELL ENTRY', hw, false);
+    tb.appendTurnDeg(-195, 188, 7, 'CARACCIOLA KARUSSELL', hw - 6, true);
+
+    // Hohe Acht, Wippermann, Brünnchen & Pflanzgarten
+    tb.appendSegment(240, 0, 8, 'HOHE ACHT CLIMB', hw, false);
+    tb.appendTurnDeg(64, 285, 8, 'HOHE ACHT', hw, true);
+    tb.appendTurnDeg(-52, 290, 8, 'WIPPERMANN', hw, true);
+    tb.appendTurnDeg(55, 290, 8, 'ESCHBACH', hw, true);
+    tb.appendSegment(160, 0, 9, 'BRÜNNCHEN ENTRY', hw, false);
+    tb.appendTurnDeg(86, 250, 9, 'BRÜNNCHEN 1', hw, true);
+    tb.appendSegment(110, 0, 9, 'BRÜNNCHEN SHORT', hw, false);
+    tb.appendTurnDeg(72, 265, 9, 'BRÜNNCHEN 2', hw, true);
+
+    tb.appendSegment(360, 0, 10, 'PFLANZGARTEN JUMP', hw, false);
+    tb.appendTurnDeg(-48, 390, 10, 'BELLOF-S', hw, true);
+    tb.appendTurnDeg(44, 410, 10, 'SCHWALBENSCHWANZ', hw, true);
+    tb.appendTurnDeg(-76, 260, 10, 'GALGENKOPF', hw, true);
+
+    // Döttinger Höhe Vmax straight!
+    tb.appendSegment(1450, 0, 11, 'DÖTTINGER HÖHE', hw + 10, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'NURBURGRING',
+      name: 'NORDSCHLEIFE',
+      tag: 'GREEN HELL // KARUSSELL',
+      category: 'GP',
+      hasGutters: true
+    });
+  }
+
+  // ==========================================================================
+  // 5. SPA-FRANCORCHAMPS (F1 Grand Prix - Eau Rouge, Kemmel, Pouhon, Bus Stop)
+  // ==========================================================================
+  function buildSpaTrack() {
+    const tb = new TrackBuilder(false);
+    const hw = 132; // Wide F1 Grand Prix asphalt
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    // Pit Straight -> La Source Hairpin
+    tb.appendSegment(520 + extraRear * NODE_STEP, 0, 0, 'SPA GRID STRAIGHT', hw, true);
+    tb.appendTurnDeg(148, 215, 1, 'LA SOURCE HAIRPIN', hw, true);
+    tb.appendSegment(360, 0, 1, 'EAU ROUGE RUN', hw, false);
+
+    // Iconic Eau Rouge / Raidillon high-speed Left-Right-Left uphill complex
+    tb.appendTurnDeg(-38, 430, 2, 'EAU ROUGE', hw, true);
+    tb.appendTurnDeg(56, 460, 2, 'RAIDILLON CLIMB', hw, true);
+    tb.appendTurnDeg(-24, 580, 2, 'RAIDILLON CREST', hw, true);
+
+    // Kemmel Straight -> Les Combes Chicane
+    tb.appendSegment(920, 0, 3, 'KEMMEL STRAIGHT', hw + 6, true);
+    tb.appendTurnDeg(78, 260, 4, 'LES COMBES R', hw, true);
+    tb.appendTurnDeg(-74, 265, 4, 'LES COMBES L', hw, true);
+    tb.appendTurnDeg(55, 290, 4, 'MALMEDY', hw, true);
+
+    // Rivage (Bruxelles) 180 sweeper -> Speaker's Corner -> Pouhon Double-Left
+    tb.appendSegment(260, 0, 5, 'BRUXELLES APPROACH', hw, false);
+    tb.appendTurnDeg(142, 265, 5, 'BRUXELLES / RIVAGE', hw, true);
+    tb.appendSegment(180, 0, 5, 'NO NAME APPROACH', hw, false);
+    tb.appendTurnDeg(-82, 290, 5, 'SPEAKERS CORNER', hw, true);
+    tb.appendSegment(360, 0, 6, 'POUHON DESCENT', hw, false);
+    tb.appendTurnDeg(-68, 440, 6, 'POUHON APEX 1', hw + 4, true);
+    tb.appendSegment(90, 0, 6, 'POUHON MID', hw + 4, false);
+    tb.appendTurnDeg(-56, 430, 6, 'POUHON APEX 2', hw + 4, true);
+
+    // Campus / Fagnes & Stavelot
+    tb.appendSegment(290, 0, 7, 'FAGNES STRAIGHT', hw, false);
+    tb.appendTurnDeg(76, 285, 7, 'CAMPUS / FAGNES R', hw, true);
+    tb.appendTurnDeg(-76, 285, 7, 'CAMPUS / FAGNES L', hw, true);
+    tb.appendSegment(210, 0, 7, 'STAVELOT ENTRY', hw, false);
+    tb.appendTurnDeg(86, 360, 7, 'STAVELOT', hw, true);
+
+    // Blanchimont flat-out sweepers -> Bus Stop Chicane
+    tb.appendSegment(560, 0, 8, 'PAUL FRÈRE BLAST', hw + 4, false);
+    tb.appendTurnDeg(-36, 680, 8, 'BLANCHIMONT 1', hw, true);
+    tb.appendSegment(180, 0, 8, 'BLANCHIMONT MID', hw, false);
+    tb.appendTurnDeg(-42, 640, 8, 'BLANCHIMONT 2', hw, true);
+    tb.appendSegment(340, 0, 9, 'BUS STOP BRAKING', hw, false);
+    tb.appendTurnDeg(86, 210, 9, 'BUS STOP CHICANE R', hw - 6, true);
+    tb.appendTurnDeg(-88, 210, 9, 'BUS STOP CHICANE L', hw - 6, true);
+
+    tb.appendSegment(1060, 0, 10, 'SPA FINISH LINE', hw, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'SPA',
+      name: 'SPA GP',
+      tag: 'F1 GP // EAU ROUGE',
+      category: 'GP',
+      hasGutters: false
+    });
+  }
+
+  // ==========================================================================
+  // 6. SUZUKA CIRCUIT (F1 Japanese GP - Esses, Degners, Spoon, 130R, Casio)
+  // ==========================================================================
+  function buildSuzukaTrack() {
+    const tb = new TrackBuilder(false);
+    const hw = 128;
+    const extraRear = 18;
+    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    // Main Straight -> Turn 1 & Turn 2
+    tb.appendSegment(560 + extraRear * NODE_STEP, 0, 0, 'SUZUKA MAIN STRAIGHT', hw, true);
+    tb.appendTurnDeg(62, 390, 1, 'FIRST CURVE (T1)', hw, true);
+    tb.appendTurnDeg(66, 275, 1, 'SECOND CURVE (T2)', hw, true);
+    tb.appendSegment(140, 0, 2, 'ESSES ENTRY', hw, false);
+
+    // Famous Suzuka S-Curves (Turns 3-6) + Dunlop Curve
+    tb.appendTurnDeg(-58, 320, 2, 'SUZUKA S-CURVE 1', hw, true);
+    tb.appendTurnDeg(64, 320, 2, 'SUZUKA S-CURVE 2', hw, true);
+    tb.appendTurnDeg(-66, 315, 2, 'SUZUKA S-CURVE 3', hw, true);
+    tb.appendTurnDeg(60, 325, 2, 'GYAKU-BANK', hw, true);
+    tb.appendTurnDeg(-84, 430, 3, 'DUNLOP CURVE', hw, true);
+
+    // Degner 1 & Degner 2
+    tb.appendSegment(260, 0, 4, 'DEGNER APPROACH', hw, false);
+    tb.appendTurnDeg(58, 285, 4, 'DEGNER 1', hw - 4, true);
+    tb.appendSegment(150, 0, 4, 'DEGNER SHORT', hw - 4, false);
+    tb.appendTurnDeg(86, 240, 4, 'DEGNER 2', hw - 4, true);
+
+    // Underpass -> Hairpin -> 200R -> Spoon Curve
+    tb.appendSegment(320, 0, 5, 'CROSSOVER APPROACH', hw, false);
+    tb.appendTurnDeg(34, 480, 5, '110R KINK', hw, false);
+    tb.appendTurnDeg(-156, 198, 5, 'SUZUKA HAIRPIN', hw - 4, true);
+    tb.appendSegment(240, 0, 6, '200R RUN', hw, false);
+    tb.appendTurnDeg(48, 560, 6, '200R SWEEPER', hw, true);
+    tb.appendSegment(260, 0, 6, 'SPOON BRAKING', hw, false);
+
+    // Double-Apex Spoon Curve
+    tb.appendTurnDeg(-86, 330, 7, 'SPOON APEX 1', hw, true);
+    tb.appendSegment(120, 0, 7, 'SPOON MID', hw, false);
+    tb.appendTurnDeg(-76, 355, 7, 'SPOON APEX 2', hw, true);
+
+    // Back Straight -> Legendary Flat-Out 130R -> Casio Triangle Chicane
+    tb.appendSegment(880, 0, 8, 'BACK STRAIGHT', hw + 6, true);
+    tb.appendTurnDeg(-54, 620, 9, '130R FLAT-OUT!', hw + 4, true);
+    tb.appendSegment(320, 0, 9, 'CASIO BRAKING ZONE', hw, false);
+    tb.appendTurnDeg(84, 200, 9, 'CASIO TRIANGLE R', hw - 6, true);
+    tb.appendTurnDeg(-86, 200, 9, 'CASIO TRIANGLE L', hw - 6, true);
+    tb.appendTurnDeg(34, 380, 10, 'FINAL CURVE', hw, true);
+
+    tb.appendSegment(1060, 0, 10, 'SUZUKA FINISH', hw, true);
+
+    return finalizeCourse(tb, extraRear, {
+      id: 'SUZUKA',
+      name: 'SUZUKA GP',
+      tag: 'F1 GP // ESSES & 130R',
+      category: 'GP',
+      hasGutters: false
+    });
+  }
+
+  const COURSE_ORDER = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+  const COURSE_BUILDERS = {
+    AKINA: buildAkinaTrack,
+    IROHAZAKA: buildIrohazakaTrack,
+    USUI: buildUsuiTrack,
+    NURBURGRING: buildNurburgringTrack,
+    SPA: buildSpaTrack,
+    SUZUKA: buildSuzukaTrack
+  };
+
+  const courseCache = {};
+  function getCourse(courseId) {
+    const id = COURSE_BUILDERS[courseId] ? courseId : 'AKINA';
+    if (!courseCache[id]) {
+      courseCache[id] = COURSE_BUILDERS[id]();
+    }
+    return courseCache[id];
+  }
+
   window.TougeCore = {
     NODE_STEP,
     PASS_AXIS,
+    COURSE_ORDER,
     SECTOR_POOL: [
       'WIDE_SWEEPER',
       'TIGHT_HAIRPIN',
@@ -446,6 +765,6 @@
     ],
     TougeAudio,
     TrackBuilder,
-    buildFixedTimeAttackTrack
+    getCourse
   };
 })();
