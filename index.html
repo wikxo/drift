@@ -18,6 +18,10 @@
           <span class="stat-label" id="lblPrimary">RUN TIME</span>
           <span class="stat-val highlight" id="valPrimary">00:00.00</span>
         </div>
+        <div class="stat-row" id="deltaRow" style="display: none;">
+          <span class="stat-label">GHOST DELTA</span>
+          <span class="stat-val" id="valDelta">+0.00s</span>
+        </div>
         <div class="stat-row">
           <span class="stat-label" id="lblSecondary">BEST TIME</span>
           <span class="stat-val" id="valSecondary">--:--.--</span>
@@ -51,6 +55,12 @@
       </div>
     </div>
 
+    <!-- RALLY PACE-NOTE CALLOUT -->
+    <div id="paceNote">
+      <span class="pn-arrow" id="pnArrow">«</span>
+      <span class="pn-text" id="pnText">HAIRPIN LEFT</span>
+    </div>
+
     <div id="bannerToast">
       <div class="toast-sub" id="toastSub">SECTOR CLEARED</div>
       <div class="toast-main" id="toastMain">TIGHT 180 HAIRPIN</div>
@@ -63,6 +73,7 @@
         <span><span class="key-pill">R</span>RETRY</span>
         <span><span class="key-pill">M</span>MODE</span>
         <span><span class="key-pill">ESC</span>MENU</span>
+        <button class="hud-btn" id="btnWeatherHud">DRY</button>
         <button class="hud-btn" id="btnMute">SFX: ON</button>
         <button class="hud-btn" id="btnMenu">PAUSE</button>
       </div>
@@ -85,7 +96,7 @@
       <div class="title-kicker" id="ovKicker">INITIAL D // DOWNHILL SPEC</div>
       <div class="title-main" id="ovTitle">MIDNIGHT TOUGE</div>
       <div class="title-desc" id="ovDesc">
-        Master weight transfer, handbrake initiation, and counter-steering down a midnight mountain pass. Choose your mode:
+        Master weight transfer, gutter hooks, and counter-steering down a midnight mountain pass. Choose your discipline, chassis, and weather:
       </div>
 
       <div class="result-banner" id="resultBanner">
@@ -98,7 +109,7 @@
           <div class="mc-tag">MODE A // FIXED COURSE + 60HZ GHOST</div>
           <div class="mc-title">TOUGE TIME-ATTACK</div>
           <div class="mc-body">
-            Attack the signature Mt. Akina downhill pass against your personal cyan Ghost car. Guardrail impacts spawn sparks, scrub speed, and kill active combos.
+            Attack the signature Mt. Akina pass against your personal cyan Ghost car with live split deltas. Hook inner gutters to rail through hairpins.
           </div>
           <div class="mc-record">
             <span>BEST: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
@@ -110,11 +121,46 @@
           <div class="mc-tag">MODE B // PROCEDURAL SUDDEN-DEATH</div>
           <div class="mc-title">UNLIMITED SHUFFLE</div>
           <div class="mc-body">
-            Endless C1-stitched Touge sectors streamed dynamically ahead. Sudden-death guardrail crash rules—road narrows and tightens every 5 sectors cleared!
+            Endless C1-stitched Touge sectors streamed dynamically ahead. Sudden-death guardrail crash rules—road narrows and tightens every 5 sectors!
           </div>
           <div class="mc-record">
             <span>HIGH SCORE: <strong id="ovHighScore" class="cyan-txt">0</strong></span>
             <span>MAX SECTORS: <strong id="ovMaxSectors">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- GARAGE & WEATHER SETUP -->
+      <div class="setup-row">
+        <div class="setup-group">
+          <div class="setup-label">CHASSIS SPEC</div>
+          <div class="car-grid" id="carGrid">
+            <button class="setup-pill active" data-car="AE86">
+              <strong>AE86 TRUENO</strong>
+              <span>Balanced / Agile</span>
+            </button>
+            <button class="setup-pill" data-car="RX7">
+              <strong>RX-7 FD3S</strong>
+              <span>High-Angle Drift</span>
+            </button>
+            <button class="setup-pill" data-car="GTR">
+              <strong>GT-R R32</strong>
+              <span>Grip / Top Speed</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="setup-group weather-group">
+          <div class="setup-label">SURFACE</div>
+          <div class="weather-grid">
+            <button class="setup-pill active" id="btnWeatherDry">
+              <strong>DRY</strong>
+              <span>Max Grip</span>
+            </button>
+            <button class="setup-pill" id="btnWeatherRain">
+              <strong>RAIN</strong>
+              <span>Slick / Wet</span>
+            </button>
           </div>
         </div>
       </div>
