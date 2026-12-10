@@ -736,9 +736,10 @@ if (dom.carSpecSummary) {
 
     const spec = CAR_PRESETS[selectedCarKey];
 
-   car.prevX = car.x; car.prevY = car.y;
-car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll;
-car.prevLean = car.leanAngle; car.prevS = car.s;
+car.prevX = car.x; car.prevY = car.y;
+    car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll;
+    car.prevLean = car.leanAngle; car.prevS = car.s;
+    cam.prevX = cam.x; cam.prevY = cam.y; cam.prevZoom = cam.zoom;
     if (overlayOpen || runFinished || runCrashed) {
       stepParticles(dt);
       audio.update(0.15, 0, 0, false, isRain, spec.audioPitch);
