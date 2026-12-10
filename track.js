@@ -29,7 +29,7 @@
       this.master.gain.value = this.muted ? 0 : 0.40;
       this.master.connect(this.ctx.destination);
 
-      // Dual-Oscillator Twin-Cam Engine Synth
+      // Dual-Oscillator Engine Synth (supports both Twin-Cam JDM and F1 V10 scream)
       this.engineOsc1 = this.ctx.createOscillator();
       this.engineOsc1.type = 'sawtooth';
       this.engineOsc2 = this.ctx.createOscillator();
@@ -109,7 +109,7 @@
       return this.muted;
     }
 
-    update(rpmNorm, throttle, slipIntensity, active, isRain = false) {
+    update(rpmNorm, throttle, slipIntensity, active, isRain = false, pitchScale = 1.0) {
       if (!this.initialized || !this.ctx) return;
       const t = this.ctx.currentTime;
 
@@ -121,14 +121,16 @@
         return;
       }
 
-      const baseFreq = 46 + rpmNorm * 146;
-      this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.03);
-      this.engineOsc2.frequency.setTargetAtTime(baseFreq * 0.502, t, 0.03);
+      const baseFreq = (46 + rpmNorm * 146) * pitchScale;
+      this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.025);
+      // F1 V10 adds a singing harmonic fifth instead of a sub-octave
+      const harmRatio = pitchScale > 1.5 ? 1.498 : 0.502;
+      this.engineOsc2.frequency.setTargetAtTime(baseFreq * harmRatio, t, 0.025);
 
-      const cutoff = 240 + rpmNorm * 950 + (throttle > 0 ? 370 : 0);
-      this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.04);
-      const engVol = 0.15 + (throttle > 0 ? 0.10 : 0.02) + rpmNorm * 0.06;
-      this.engineGain.gain.setTargetAtTime(engVol, t, 0.05);
+      const cutoff = (240 + rpmNorm * 950 + (throttle > 0 ? 370 : 0)) * (pitchScale > 1.5 ? 1.85 : 1.0);
+      this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.035);
+      const engVol = (0.15 + (throttle > 0 ? 0.10 : 0.02) + rpmNorm * 0.06) * (pitchScale > 1.5 ? 0.85 : 1.0);
+      this.engineGain.gain.setTargetAtTime(engVol, t, 0.04);
 
       const slip = Math.min(1, Math.max(0, slipIntensity));
       const screechFreq = isRain ? (820 + slip * 260) : (1060 + slip * 410);
@@ -383,7 +385,7 @@
   function buildFixedTimeAttackTrack() {
     const tb = new TrackBuilder();
     const hw = 114;
-    const extraRearNodes = 18; // Extra asphalt behind start so the road never looks chopped off
+    const extraRearNodes = 18;
     tb.reset(hw, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
 
     tb.appendSegment(440 + extraRearNodes * NODE_STEP, 0, 0, 'AKINA START GATE', hw, true);
@@ -418,7 +420,6 @@
     const startNodeIdx = 10 + extraRearNodes;
     const finishNodeIdx = tb.nodes.length - 36;
 
-    // Road signs, barricades & overhead gantries
     tb.nodes[startNodeIdx - 5].marker = 'START_BARRICADE';
     tb.nodes[startNodeIdx + 3].marker = 'START_GANTRY';
     tb.nodes[finishNodeIdx].marker = 'FINISH_GANTRY';
