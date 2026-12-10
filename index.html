@@ -57,7 +57,7 @@
 
     <!-- RALLY PACE-NOTE CALLOUT -->
     <div id="paceNote">
-      <span class="pn-arrow" id="pnArrow">«</span>
+      <span class="pn-arrow" id="pnArrow">&laquo;</span>
       <span class="pn-text" id="pnText">HAIRPIN LEFT</span>
     </div>
 
@@ -74,7 +74,7 @@
         <span><span class="key-pill">M</span>MODE</span>
         <span><span class="key-pill">ESC</span>MENU</span>
         <button type="button" class="hud-btn" id="btnTrackHud">MAP: MT. AKINA</button>
-        <button type="button" class="hud-btn" id="btnCarHud">CAR: AE86</button>
+        <button type="button" class="hud-btn" id="btnCarHud">VEHICLE: AE86</button>
         <button type="button" class="hud-btn" id="btnWeatherHud">DRY</button>
         <button type="button" class="hud-btn" id="btnMute">SFX: ON</button>
         <button type="button" class="hud-btn" id="btnMenu">PAUSE</button>
@@ -98,7 +98,7 @@
       <div class="title-kicker" id="ovKicker">INITIAL D &amp; GRAND PRIX // 120HZ SPEC</div>
       <div class="title-main" id="ovTitle">MIDNIGHT TOUGE</div>
       <div class="title-desc" id="ovDesc">
-        Attack legendary Initial D mountain passes, the Nürburgring Nordschleife, or F1 Grand Prix circuits against your personal Ghost.
+        Attack legendary Initial D mountain passes, the N&uuml;rburgring Nordschleife, or F1 Grand Prix circuits against your personal Ghost.
       </div>
 
       <div class="result-banner" id="resultBanner">
@@ -123,7 +123,7 @@
           <div class="mc-tag">MODE B // PROCEDURAL SUDDEN-DEATH</div>
           <div class="mc-title">UNLIMITED SHUFFLE</div>
           <div class="mc-body">
-            Endless C1-stitched Touge sectors streamed ahead. Heavy barrier impacts end the run—road narrows and tightens!
+            Endless C1-stitched Touge sectors streamed ahead. Heavy barrier impacts end the run&mdash;road narrows and tightens!
           </div>
           <div class="mc-record">
             <span>HIGH SCORE: <strong id="ovHighScore" class="cyan-txt">0</strong></span>
@@ -151,14 +151,29 @@
           <button type="button" class="setup-pill gp-pill" id="btnTrackNURBURGRING" data-track="NURBURGRING">
             <strong>NORDSCHLEIFE</strong>
             <span>Green Hell // Karussell</span>
-<div class="setup-label">CHASSIS SPEC <span class="label-hint">[KEYS 1-5]</span></div>
-        <div class="car-grid" id="carGrid">
-          <!-- keep existing AE86, RX7, GTR, F1 buttons here -->
-          <button type="button" class="setup-pill bike-pill" id="btnCarZXRR" data-car="ZXRR">
-            <strong>ZX-RR MOTOGP</strong>
-            <span>Kawasaki // 62° Lean</span>
+          </button>
+          <button type="button" class="setup-pill gp-pill" id="btnTrackSPA" data-track="SPA">
+            <strong>SPA-FRANCORCHAMPS</strong>
+            <span>F1 GP // Eau Rouge</span>
+          </button>
+          <button type="button" class="setup-pill gp-pill" id="btnTrackSUZUKA" data-track="SUZUKA">
+            <strong>SUZUKA CIRCUIT</strong>
+            <span>F1 GP // Esses &amp; 130R</span>
           </button>
         </div>
+      </div>
+
+      <!-- GARAGE SELECTOR -->
+      <div class="setup-block">
+        <div class="setup-label">CHASSIS SPEC <span class="label-hint">[KEYS 1-5]</span></div>
+        <div class="car-grid" id="carGrid">
+          <button type="button" class="setup-pill active" id="btnCarAE86" data-car="AE86">
+            <strong>AE86 TRUENO</strong>
+            <span>Balanced / Agile</span>
+          </button>
+          <button type="button" class="setup-pill" id="btnCarRX7" data-car="RX7">
+            <strong>RX-7 FD3S</strong>
+            <span>High-Angle Drift</span>
           </button>
           <button type="button" class="setup-pill" id="btnCarGTR" data-car="GTR">
             <strong>GT-R R32</strong>
@@ -167,6 +182,10 @@
           <button type="button" class="setup-pill f1-pill" id="btnCarF1" data-car="F1">
             <strong>F1-V10 TROLL</strong>
             <span>350 KM/H // Aero</span>
+          </button>
+          <button type="button" class="setup-pill bike-pill" id="btnCarZXRR" data-car="ZXRR">
+            <strong>ZX-RR MOTOGP</strong>
+            <span>Kawasaki // 62&deg; Lean</span>
           </button>
         </div>
         <div class="spec-summary" id="carSpecSummary">SPD: 184 KM/H  |  GRIP: HIGH  |  DRIFT: BALANCED</div>
