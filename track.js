@@ -131,7 +131,6 @@
       this.engineGain.gain.setTargetAtTime(engVol, t, 0.05);
 
       const slip = Math.min(1, Math.max(0, slipIntensity));
-      // Wet asphalt lowers screech pitch & softens volume into a hiss
       const screechFreq = isRain ? (820 + slip * 260) : (1060 + slip * 410);
       const screechVol = isRain ? (slip * 0.14) : (slip * 0.21);
       this.screechFilter.frequency.setTargetAtTime(screechFreq, t, 0.04);
@@ -142,7 +141,6 @@
       if (!this.initialized || !this.ctx || this.muted || !this.noiseBuf) return;
       const t = this.ctx.currentTime;
 
-      // Low exhaust pop thump
       const osc = this.ctx.createOscillator();
       const oscGain = this.ctx.createGain();
       osc.type = 'sine';
@@ -155,7 +153,6 @@
       osc.start(t);
       osc.stop(t + 0.095);
 
-      // Crackle burst
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuf;
       const flt = this.ctx.createBiquadFilter();
@@ -231,14 +228,14 @@
       this.reset(114);
     }
 
-    reset(halfWidth = 114) {
+    reset(halfWidth = 114, startY = 0, startS = 0) {
       this.nodes = [];
       this.nextNodeId = 0;
       this.curX = 0;
-      this.curY = 0;
+      this.curY = startY;
       this.curAngle = PASS_AXIS;
       this.curKappa = 0;
-      this.curS = 0;
+      this.curS = startS;
       this.curHalfWidth = halfWidth;
       this.pushNode(0, 'START CHUTE', false);
     }
@@ -268,6 +265,7 @@
         sectorId,
         sectorName,
         hasLamp,
+        marker: null,
         treeL: (id % 2 === 0) ? (this.curHalfWidth + 48 + r1 * 125) : 0,
         treeR: (id % 2 === 1) ? (this.curHalfWidth + 48 + r2 * 125) : 0,
         treeScale: 0.78 + r1 * 0.55
@@ -385,9 +383,10 @@
   function buildFixedTimeAttackTrack() {
     const tb = new TrackBuilder();
     const hw = 114;
-    tb.reset(hw);
+    const extraRearNodes = 18; // Extra asphalt behind start so the road never looks chopped off
+    tb.reset(hw, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
 
-    tb.appendSegment(440, 0, 0, 'AKINA START GATE', hw, true);
+    tb.appendSegment(440 + extraRearNodes * NODE_STEP, 0, 0, 'AKINA START GATE', hw, true);
     tb.appendSegment(430, 1 / 430, 1, 'OPENING SWEEPER', hw, true);
     tb.appendSegment(230, 0, 1, 'OPENING SWEEPER', hw, false);
 
@@ -414,10 +413,17 @@
     tb.appendSegment(500, -1 / 205, 7, 'FINAL HAIRPIN #4', hw, true);
 
     tb.appendSegment(270, 1 / 390, 8, 'FINISH BLAST', hw, true);
-    tb.appendSegment(640, 0, 8, 'FINISH GATE', hw, true);
+    tb.appendSegment(1060, 0, 8, 'FINISH GATE', hw, true);
 
-    const startNodeIdx = 10;
-    const finishNodeIdx = tb.nodes.length - 18;
+    const startNodeIdx = 10 + extraRearNodes;
+    const finishNodeIdx = tb.nodes.length - 36;
+
+    // Road signs, barricades & overhead gantries
+    tb.nodes[startNodeIdx - 5].marker = 'START_BARRICADE';
+    tb.nodes[startNodeIdx + 3].marker = 'START_GANTRY';
+    tb.nodes[finishNodeIdx].marker = 'FINISH_GANTRY';
+    tb.nodes[finishNodeIdx + 12].marker = 'END_BARRICADE';
+
     return {
       nodes: tb.nodes,
       startNodeIdx,
