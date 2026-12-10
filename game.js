@@ -54,7 +54,7 @@ const {
       latGrip: 1950, slideGripDrop: 240, hbGrip: 520, driftKick: 1.35, downforce: 1650,
       gears: 8, audioPitch: 2.32, isF1: true, halfLen: 25.5, halfWid: 12.8,
       bodyColor: '#dc142c', roofColor: '#11151d', trimColor: '#11151d', stripe: false, wing: true
-    }
+    },
     ZXRR: {
       short: 'ZX-RR', name: 'KAWASAKI ZX-RR MOTOGP',
       summary: 'SPD: 342 KM/H  |  LEAN: 62° CAMBER PHYSICS  |  KNEE-DOWN SPARKS  |  6-SPD',
@@ -161,8 +161,7 @@ const {
     btnTrackUSUI: $('btnTrackUSUI'), btnTrackNURBURGRING: $('btnTrackNURBURGRING'),
     btnTrackSPA: $('btnTrackSPA'), btnTrackSUZUKA: $('btnTrackSUZUKA'),
     btnCarAE86: $('btnCarAE86'), btnCarRX7: $('btnCarRX7'),
-    btnCarGTR: $('btnCarGTR'), btnCarF1: $('btnCarF1'),
-    btnCarF1: $('btnCarF1'), btnCarZXRR: $('btnCarZXRR'),
+    btnCarGTR: $('btnCarGTR'), btnCarF1: $('btnCarF1'), btnCarZXRR: $('btnCarZXRR'),
     carSpecSummary: $('carSpecSummary'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
@@ -754,104 +753,185 @@ if (dom.carSpecSummary) {
 
     if (!runStarted && (throttleInput > 0 || brakeInput > 0)) runStarted = true;
 
-    const steerBuildRate = steerTarget !== 0 ? spec.steerRate : (spec.steerRate * 1.6);
-    car.steer += (steerTarget - car.steer) * Math.min(1, steerBuildRate * dt);
-    const shapedSteer = Math.sign(car.steer) * Math.pow(Math.abs(car.steer), spec.isF1 ? 1.08 : 1.25);
-
-    const curFx = Math.cos(car.angle), curFy = Math.sin(car.angle);
+const curFx = Math.cos(car.angle), curFy = Math.sin(car.angle);
     const curVF = car.vx * curFx + car.vy * curFy;
     const curVL = car.vx * (-curFy) + car.vy * curFx;
     const prevSpeed = Math.hypot(car.vx, car.vy);
     const preSlip = prevSpeed > 25 ? Math.atan2(curVL, Math.abs(curVF) + 12) : 0;
     const absPreSlip = Math.abs(preSlip);
-
     const maxSpeed = spec.maxSpeed;
-    const speedTurnFactor = Math.min(1, Math.abs(curVF) / (spec.isF1 ? 95 : 130));
-    const revSign = curVF >= -10 ? 1 : -1;
-    const calmMax = spec.isF1 ? 0.14 : 0.24;
-    const highSpeedCalm = 1.0 - Math.min(calmMax, (prevSpeed / maxSpeed) * calmMax) * (1 - Math.min(1, absPreSlip * 2));
-    let turnRate = spec.turnRate * highSpeedCalm;
 
-    if (brakeInput > 0 && curVF > 90) turnRate *= spec.isF1 ? 1.18 : 1.14;
-    if (handbrake && curVF > 70) turnRate *= 1.75;
-    if (car.inGutter) turnRate *= 1.16;
+    let nfx, nfy, nrx, nry, vForward, vLat;
 
-    const isSteeringIntoSlide = (shapedSteer * preSlip < -0.02) && absPreSlip > 0.14;
-    const isCounterSteering = (shapedSteer * preSlip > 0.02) && absPreSlip > 0.14;
-    let steerYawCmd = shapedSteer * turnRate * speedTurnFactor * revSign;
+    if (spec.isBike) {
+      // === KAWASAKI ZX-RR MOTOGP 2-WHEEL LEAN-CAMBER PHYSICS ===
+      // Counter-steering rolls the bike into lean angle (up to 62 deg / 1.08 rad).
+      // Front braking creates "stand-up torque" (harder to lean while trail-braking);
+      // SPACE = Rear brake "backing-it-in" supermoto/MotoGP corner-entry slide!
+      const maxLean = isRain ? 0.88 : 1.08;
+      const standUpFactor = (brakeInput > 0 && !handbrake) ? 0.76 : 1.0;
+      const targetLean = steerTarget * maxLean * standUpFactor;
+      const leanRate = steerTarget !== 0 ? 5.6 : 7.4; // Flick rate between knees
+      car.leanAngle += (targetLean - car.leanAngle) * Math.min(1, leanRate * dt);
+      car.steer = car.leanAngle / maxLean;
 
-    if (isSteeringIntoSlide) {
-      const maxHoldAngle = handbrake ? 1.18 : 0.92;
-      const minFloor = handbrake ? 0.22 : 0.12;
-      steerYawCmd *= Math.max(minFloor, 1.0 - Math.pow(absPreSlip / maxHoldAngle, 1.8));
-    } else if (isCounterSteering) {
-      steerYawCmd *= 0.92;
-    }
+      // Camber thrust: turn yaw comes from gravity * tan(lean) instead of instant wheel angle!
+      const speedFactor = Math.min(1, Math.abs(curVF) / 115);
+      const revSign = curVF >= -10 ? 1 : -1;
+      const highSpdRadiusScale = 1.0 / (1.0 + Math.pow(prevSpeed / 920, 1.35));
+      let camberYaw = Math.tan(car.leanAngle) * 1.95 * speedFactor * (0.45 + 0.55 * highSpdRadiusScale) * revSign;
 
-    let driftKick = 0;
-    if (handbrake && Math.abs(shapedSteer) > 0.1 && prevSpeed > 90) {
-      driftKick = shapedSteer * spec.driftKick * Math.max(0.25, 1 - absPreSlip / 1.12);
-    } else if (!spec.isF1 && Math.abs(car.steer) > 0.58 && curVF > 210 && absPreSlip < 0.48) {
-      driftKick = shapedSteer * (spec.driftKick * 0.195);
-    }
+      // Rear-brake "backing it in" kick + self-aligning gyroscopic trail
+      const rearSlideKick = (handbrake && prevSpeed > 110) ? (Math.sign(car.leanAngle) * 1.35 * Math.max(0, 1 - absPreSlip / 0.65)) : 0;
+      const gyroStabilize = absPreSlip > 0.08 ? Math.sin(preSlip) * (absPreSlip > 0.58 ? 3.8 : 2.2) : 0;
 
-    let casterAssist = 0;
-    if (absPreSlip > 0.12 && prevSpeed > 80) {
-      const overRotated = absPreSlip > (handbrake ? 1.05 : 0.82);
-      const baseCaster = overRotated ? 2.65 : (spec.isF1 ? 1.8 : 1.08);
-      casterAssist = Math.sin(preSlip) * baseCaster * ((handbrake && !overRotated) ? 0.22 : 1.0) * (isCounterSteering ? 0.55 : 1.0);
-    }
+      car.angVel += ((camberYaw + rearSlideKick + gyroStabilize) - car.angVel) * Math.min(1, 14.0 * dt);
+      car.angle += car.angVel * dt;
 
-    const angResponse = spec.isF1 ? 18.0 : (handbrake ? 13.5 : 8.0);
-    car.angVel += ((steerYawCmd + driftKick + casterAssist) - car.angVel) * Math.min(1, angResponse * dt);
-    car.angle += car.angVel * dt;
+      nfx = Math.cos(car.angle); nfy = Math.sin(car.angle);
+      nrx = -nfy; nry = nfx;
+      vForward = car.vx * nfx + car.vy * nfy;
+      vLat = car.vx * nrx + car.vy * nry;
 
-    const nfx = Math.cos(car.angle), nfy = Math.sin(car.angle);
-    const nrx = -nfy, nry = nfx;
-    let vForward = car.vx * nfx + car.vy * nfy;
-    let vLat = car.vx * nrx + car.vy * nry;
-
-    let accelF = 0;
-    car.braking = false;
-    car.handbraking = handbrake;
-
-    if (throttleInput > 0) {
-      const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : 0.56);
-      accelF += spec.accel * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0);
-    }
-    if (brakeInput > 0) {
-      if (vForward > 18) {
-        accelF -= spec.brakePower * (spec.isF1 ? (1 + (vForward / maxSpeed) * 0.55) : 1.0);
+      let accelF = 0;
+      car.braking = false; car.handbraking = handbrake;
+      if (throttleInput > 0) {
+        // Traction decreases slightly at extreme 60° lean (edge of Bridgestone/Pirelli slick)
+        const leanPowerCut = 1.0 - Math.pow(Math.abs(car.leanAngle) / 1.15, 2) * 0.22;
+        const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.36;
+        accelF += spec.accel * powerCurve * leanPowerCut;
+      }
+      if (brakeInput > 0) {
+        if (vForward > 18) { accelF -= spec.brakePower; car.braking = true; }
+        else accelF -= 240;
+      }
+      if (handbrake) {
+        accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.2, 210);
         car.braking = true;
-      } else accelF -= 280;
+      }
+
+      // Power wheelie under hard acceleration in gears 1-3!
+      const targetWheelie = (throttleInput > 0 && !car.braking && vForward > 60 && vForward < 680 && Math.abs(car.leanAngle) < 0.35) ? 1 : 0;
+      car.wheelie += (targetWheelie - car.wheelie) * Math.min(1, 7.5 * dt);
+
+      const targetRotor = (car.braking && Math.abs(vForward) > 120) ? Math.min(1, Math.abs(vForward) / 420) : 0;
+      car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
+
+      const tuckDrag = (Math.abs(car.leanAngle) < 0.25 && throttleInput > 0) ? 0.00021 : 0.00027;
+      const drag = vForward * 0.26 + vForward * Math.abs(vForward) * tuckDrag;
+      vForward = Math.max(-160, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
+
+      let latGrip = spec.latGrip + spec.downforce * Math.pow(Math.max(0, vForward) / maxSpeed, 1.2);
+      if (handbrake) latGrip = spec.hbGrip; // Backing-it-in rear tire slip
+      else if (throttleInput > 0 && Math.abs(car.leanAngle) > 0.82 && vForward > 280) latGrip *= 0.62; // Power-sliding out of apex!
+      if (isRain) latGrip *= 0.74;
+
+      const maxLatStep = latGrip * dt;
+      vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
+      vLat *= (1 - 0.65 * dt);
+
+      // Titanium knee-slider sparks at >53° lean angle!
+      if (Math.abs(car.leanAngle) > 0.93 && prevSpeed > 220 && tickCount % 5 === 0) {
+        const kneeSide = Math.sign(car.leanAngle);
+        spawnSparks(car.x + nrx * kneeSide * 7, car.y + nry * kneeSide * 7, -nrx * kneeSide, -nry * kneeSide, 2);
+      }
+
+      car.bodyRoll = car.leanAngle / maxLean;
+    } else {
+      // === EXISTING 4-WHEEL CAR / F1 PHYSICS ===
+      const steerBuildRate = steerTarget !== 0 ? spec.steerRate : (spec.steerRate * 1.6);
+      car.steer += (steerTarget - car.steer) * Math.min(1, steerBuildRate * dt);
+      const shapedSteer = Math.sign(car.steer) * Math.pow(Math.abs(car.steer), spec.isF1 ? 1.08 : 1.25);
+
+      const speedTurnFactor = Math.min(1, Math.abs(curVF) / (spec.isF1 ? 95 : 130));
+      const revSign = curVF >= -10 ? 1 : -1;
+      const calmMax = spec.isF1 ? 0.14 : 0.24;
+      const highSpeedCalm = 1.0 - Math.min(calmMax, (prevSpeed / maxSpeed) * calmMax) * (1 - Math.min(1, absPreSlip * 2));
+      let turnRate = spec.turnRate * highSpeedCalm;
+
+      if (brakeInput > 0 && curVF > 90) turnRate *= spec.isF1 ? 1.18 : 1.14;
+      if (handbrake && curVF > 70) turnRate *= 1.75;
+      if (car.inGutter) turnRate *= 1.16;
+
+      const isSteeringIntoSlide = (shapedSteer * preSlip < -0.02) && absPreSlip > 0.14;
+      const isCounterSteering = (shapedSteer * preSlip > 0.02) && absPreSlip > 0.14;
+      let steerYawCmd = shapedSteer * turnRate * speedTurnFactor * revSign;
+
+      if (isSteeringIntoSlide) {
+        const maxHoldAngle = handbrake ? 1.18 : 0.92;
+        const minFloor = handbrake ? 0.22 : 0.12;
+        steerYawCmd *= Math.max(minFloor, 1.0 - Math.pow(absPreSlip / maxHoldAngle, 1.8));
+      } else if (isCounterSteering) {
+        steerYawCmd *= 0.92;
+      }
+
+      let driftKick = 0;
+      if (handbrake && Math.abs(shapedSteer) > 0.1 && prevSpeed > 90) {
+        driftKick = shapedSteer * spec.driftKick * Math.max(0.25, 1 - absPreSlip / 1.12);
+      } else if (!spec.isF1 && Math.abs(car.steer) > 0.58 && curVF > 210 && absPreSlip < 0.48) {
+        driftKick = shapedSteer * (spec.driftKick * 0.195);
+      }
+
+      let casterAssist = 0;
+      if (absPreSlip > 0.12 && prevSpeed > 80) {
+        const overRotated = absPreSlip > (handbrake ? 1.05 : 0.82);
+        const baseCaster = overRotated ? 2.65 : (spec.isF1 ? 1.8 : 1.08);
+        casterAssist = Math.sin(preSlip) * baseCaster * ((handbrake && !overRotated) ? 0.22 : 1.0) * (isCounterSteering ? 0.55 : 1.0);
+      }
+
+      const angResponse = spec.isF1 ? 18.0 : (handbrake ? 13.5 : 8.0);
+      car.angVel += ((steerYawCmd + driftKick + casterAssist) - car.angVel) * Math.min(1, angResponse * dt);
+      car.angle += car.angVel * dt;
+
+      nfx = Math.cos(car.angle); nfy = Math.sin(car.angle);
+      nrx = -nfy; nry = nfx;
+      vForward = car.vx * nfx + car.vy * nfy;
+      vLat = car.vx * nrx + car.vy * nry;
+
+      let accelF = 0;
+      car.braking = false; car.handbraking = handbrake;
+      if (throttleInput > 0) {
+        const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : 0.56);
+        accelF += spec.accel * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0);
+      }
+      if (brakeInput > 0) {
+        if (vForward > 18) {
+          accelF -= spec.brakePower * (spec.isF1 ? (1 + (vForward / maxSpeed) * 0.55) : 1.0);
+          car.braking = true;
+        } else accelF -= 280;
+      }
+      if (handbrake) {
+        accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.0, 145);
+        car.braking = true;
+      }
+
+      const targetRotor = (car.braking && Math.abs(vForward) > 120) ? Math.min(1, Math.abs(vForward) / 420) : 0;
+      car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
+
+      const drag = vForward * 0.30 + vForward * Math.abs(vForward) * (spec.isF1 ? 0.00026 : 0.00037);
+      vForward = Math.max(-210, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
+
+      const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
+      const absSlip = Math.abs(slipNow);
+      const hardCornering = !spec.isF1 && Math.abs(car.steer) > 0.55 && vForward > 200;
+
+      let latGrip = spec.latGrip + (spec.downforce * Math.pow(Math.max(0, vForward) / maxSpeed, 1.35));
+      if (handbrake) latGrip = spec.hbGrip;
+      else if (absSlip > 0.11 || hardCornering) {
+        const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
+        latGrip = (latGrip - 20) - slideBlend * spec.slideGripDrop - ((throttleInput > 0 && !spec.isF1) ? 35 : 0);
+      }
+      if (isRain) latGrip *= 0.78;
+      if (car.inGutter) latGrip *= 1.42;
+
+      const maxLatStep = latGrip * dt;
+      vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
+      vLat *= (1 - (spec.isF1 ? 0.75 : 0.32) * dt);
+
+      car.leanAngle = 0; car.wheelie = 0;
+      const targetRoll = Math.max(-1, Math.min(1, ((vLat * 0.0032) - (car.angVel * 0.16)) * (spec.isF1 ? 0.25 : 1.0)));
+      car.bodyRoll += (targetRoll - car.bodyRoll) * Math.min(1, 9.5 * dt);
     }
-    if (handbrake) {
-      accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.0, 145);
-      car.braking = true;
-    }
-
-    const targetRotor = (car.braking && Math.abs(vForward) > 120) ? Math.min(1, Math.abs(vForward) / 420) : 0;
-    car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
-
-    const drag = vForward * 0.30 + vForward * Math.abs(vForward) * (spec.isF1 ? 0.00026 : 0.00037);
-    vForward = Math.max(-210, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
-
-    const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
-    const absSlip = Math.abs(slipNow);
-    const hardCornering = !spec.isF1 && Math.abs(car.steer) > 0.55 && vForward > 200;
-
-    let latGrip = spec.latGrip + (spec.downforce * Math.pow(Math.max(0, vForward) / maxSpeed, 1.35));
-    if (handbrake) latGrip = spec.hbGrip;
-    else if (absSlip > 0.11 || hardCornering) {
-      const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
-      latGrip = (latGrip - 20) - slideBlend * spec.slideGripDrop - ((throttleInput > 0 && !spec.isF1) ? 35 : 0);
-    }
-    if (isRain) latGrip *= 0.78;
-    if (car.inGutter) latGrip *= 1.42;
-
-    const maxLatStep = latGrip * dt;
-    vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
-    vLat *= (1 - (spec.isF1 ? 0.75 : 0.32) * dt);
 
     car.vx = vForward * nfx + vLat * nrx;
     car.vy = vForward * nfy + vLat * nry;
@@ -862,18 +942,17 @@ if (dom.carSpecSummary) {
     car.speed = Math.hypot(car.vx, car.vy);
     car.slipAngle = car.speed > 25 ? Math.atan2(car.vLat, Math.abs(car.vForward) + 12) : 0;
 
-    const targetRoll = Math.max(-1, Math.min(1, ((car.vLat * 0.0032) - (car.angVel * 0.16)) * (spec.isF1 ? 0.25 : 1.0)));
-    car.bodyRoll += (targetRoll - car.bodyRoll) * Math.min(1, 9.5 * dt);
-
     // Gearbox, RPM & Backfire
     const absSpd = Math.abs(car.vForward);
     if (car.vForward < -15) {
       car.gear = 'R';
       car.rpmNorm = Math.min(0.92, 0.25 + (absSpd / 200) * 0.7);
     } else {
-      const tops = spec.gears === 8
+const tops = spec.gears === 8
         ? [280, 440, 600, 770, 940, 1110, 1280, 1460]
-        : [165, 300, 445, 590, 760].map((v) => v * (maxSpeed / 750));
+        : (spec.gears === 6
+          ? [330, 560, 780, 995, 1205, 1410]
+          : [165, 300, 445, 590, 760].map((v) => v * (maxSpeed / 750)));
       let g = 1;
       for (let i = 0; i < tops.length - 1; i++) if (absSpd > tops[i] * 0.91) g = i + 2;
       car.gear = g;
@@ -893,20 +972,15 @@ if (dom.carSpecSummary) {
     car.prevThrottle = throttleInput;
 
     // Glowing Taillight Trails
-    if (car.speed > 55 && tickCount % 2 === 0) {
-      const tailDist = spec.isF1 ? 23.5 : 21.5;
-      const tailSpan = spec.isF1 ? 8.2 : 6.8;
-      const intensity = car.braking ? 1.0 : (car.isDrifting ? 0.42 : Math.min(0.32, (car.speed / 650) * 0.28));
-      const maxLife = car.braking ? 0.46 : 0.24;
-
-      tailTrailL.push({ x: car.x - nfx * tailDist - nrx * tailSpan, y: car.y - nfy * tailDist - nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
-      tailTrailR.push({ x: car.x - nfx * tailDist + nrx * tailSpan, y: car.y - nfy * tailDist + nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
-
-      if (spec.isF1 && (car.braking || (Math.floor(tickCount / 8) % 2 === 0 && throttleInput === 0))) {
-        tailTrailC.push({ x: car.x - nfx * 25.5, y: car.y - nfy * 25.5, life: 0.32, maxLife: 0.32, intensity: 1.0, braking: true });
+    if (spec.isBike) {
+        tailTrailC.push({ x: car.x - nfx * 18.5, y: car.y - nfy * 18.5, life: maxLife, maxLife, intensity, braking: car.braking });
+      } else {
+        tailTrailL.push({ x: car.x - nfx * tailDist - nrx * tailSpan, y: car.y - nfy * tailDist - nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
+        tailTrailR.push({ x: car.x - nfx * tailDist + nrx * tailSpan, y: car.y - nfy * tailDist + nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
+        if (spec.isF1 && (car.braking || (Math.floor(tickCount / 8) % 2 === 0 && throttleInput === 0))) {
+          tailTrailC.push({ x: car.x - nfx * 25.5, y: car.y - nfy * 25.5, life: 0.32, maxLife: 0.32, intensity: 1.0, braking: true });
+        }
       }
-    }
-
     // Spline Projection & Exact 4-Corner OBB Guardrail Collision
     if (car.wallCooldown > 0) car.wallCooldown -= dt;
     let proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
@@ -918,8 +992,11 @@ if (dom.carSpecSummary) {
       const barNode = activeNodes[Math.min(activeNodes.length - 1, 24)];
       car.x = barNode.x + barNode.nx * proj.latOffset;
       car.y = barNode.y + barNode.ny * proj.latOffset;
-      if (car.vy > 0) { car.vx *= 0.4; car.vy = 0; }
-    }
+      const backSpd = -(car.vx * barNode.tx + car.vy * barNode.ty);
+      if (backSpd > 0) {
+        car.vx += barNode.tx * backSpd;
+        car.vy += barNode.ty * backSpd;
+      }
 
     const courseHasGutters = gameMode === MODE_UNLIM || activeCourse.hasGutters;
     const wasInGutter = car.inGutter;
@@ -994,8 +1071,9 @@ if (dom.carSpecSummary) {
     const driftingNow = (car.speed > 115 && absSlipNow > 0.15) || (handbrake && car.speed > 100 && absSlipNow > 0.09);
     car.isDrifting = driftingNow;
 
-    const rlx = car.x - nfx * 16 - nrx * 8.5, rly = car.y - nfy * 16 - nry * 8.5;
-    const rrx = car.x - nfx * 16 + nrx * 8.5, rry = car.y - nfy * 16 + nry * 8.5;
+const tireSpan = spec.isBike ? 0 : 8.5;
+    const rlx = car.x - nfx * 15 - nrx * tireSpan, rly = car.y - nfy * 15 - nry * tireSpan;
+    const rrx = car.x - nfx * 15 + nrx * tireSpan, rry = car.y - nfy * 15 + nry * tireSpan;
 
     if (driftingNow) {
       if (car.prevRearL && tickCount % 2 === 0) {
@@ -1321,6 +1399,108 @@ if (dom.carSpecSummary) {
       ctx.restore();
     }
   }
+    function drawMotoGPSprite(lean, braking, rotorGlow) {
+    const latShift = lean * 5.2; // Bike & rider visibly lean sideways into the apex!
+
+    // Single HID nose projector headlight beam
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const beamGrad = ctx.createLinearGradient(16, 0, 290, 0);
+    beamGrad.addColorStop(0, 'rgba(220, 255, 230, 0.36)');
+    beamGrad.addColorStop(1, 'rgba(220, 255, 230, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(18, -2.5); ctx.lineTo(290, -44); ctx.lineTo(290, 44); ctx.lineTo(18, 2.5);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.beginPath(); ctx.ellipse(-1, latShift * 0.65, 20, 6.2, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Front & Rear Bridgestone MotoGP Slick Tires
+    ctx.fillStyle = '#0d1016';
+    ctx.beginPath(); ctx.roundRect(10.5, -2.2 + latShift * 0.18, 9.5, 4.4, 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-20.0, -2.8 + latShift * 0.18, 10.5, 5.6, 2.2); ctx.fill();
+
+    // Glowing front carbon brake disc
+    if (rotorGlow > 0.05) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 85, 20, ${rotorGlow * 0.9})`;
+      ctx.beginPath(); ctx.arc(14.5, latShift * 0.2, 3.6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Gold Öhlins Front Forks & Clip-on Handlebars
+    ctx.strokeStyle = '#e8b931'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(8, -3.8 + latShift * 0.45); ctx.lineTo(15, -2.0 + latShift * 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8, 3.8 + latShift * 0.45); ctx.lineTo(15, 2.0 + latShift * 0.2); ctx.stroke();
+    ctx.strokeStyle = '#7e8ba3'; ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(7.5, -6.5 + latShift * 0.5); ctx.lineTo(9.5, 6.5 + latShift * 0.5); ctx.stroke();
+
+    // Akrapovič Under-Tail Titanium Exhaust
+    ctx.fillStyle = '#5c6678';
+    ctx.fillRect(-20.5, 1.6 + latShift * 0.4, 6.5, 2.2);
+
+    // Kawasaki Factory Racing Lime-Green Aero Fairing & Tail Cowl
+    ctx.fillStyle = '#39e75f';
+    ctx.beginPath();
+    ctx.moveTo(18.5, latShift * 0.55);
+    ctx.lineTo(8.5, -5.2 + latShift * 0.7);
+    ctx.lineTo(-6.0, -4.6 + latShift * 0.65);
+    ctx.lineTo(-18.5, -2.2 + latShift * 0.5);
+    ctx.lineTo(-18.5, 2.2 + latShift * 0.5);
+    ctx.lineTo(-6.0, 4.6 + latShift * 0.65);
+    ctx.lineTo(8.5, 5.2 + latShift * 0.7);
+    ctx.closePath();
+    ctx.fill();
+
+    // Black Monster/Factory Carbon Side Slashes & Tinted Bubble Windscreen
+    ctx.fillStyle = '#10151e';
+    ctx.fillRect(-5, -4.4 + latShift * 0.65, 9, 1.4);
+    ctx.fillRect(-5, 3.0 + latShift * 0.65, 9, 1.4);
+    ctx.fillStyle = 'rgba(180, 235, 255, 0.45)';
+    ctx.beginPath(); ctx.ellipse(10.5, latShift * 0.65, 4.2, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Rider Hanging Off Inside of Bike + Knee Puck Out!
+    const riderShift = lean * 8.4;
+    if (Math.abs(lean) > 0.25) {
+      const kSide = Math.sign(lean);
+      ctx.fillStyle = '#181e29'; // Leathers knee extending out
+      ctx.beginPath();
+      ctx.ellipse(-2.5, riderShift + kSide * 3.2, 3.8, 2.5, kSide * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#39e75f'; // Lime knee puck
+      ctx.beginPath();
+      ctx.arc(-2.2, riderShift + kSide * 5.0, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rider Torso (Black/Green Factory Leathers)
+    ctx.fillStyle = '#151a24';
+    ctx.beginPath(); ctx.ellipse(-4.5, riderShift * 0.82, 7.2, 4.1, lean * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#39e75f';
+    ctx.fillRect(-9.5, -2.2 + riderShift * 0.82, 6.5, 4.4); // Aero speed-hump
+
+    // Rider Helmet (Kawasaki Lime & White Visor)
+    ctx.fillStyle = '#39e75f';
+    ctx.beginPath(); ctx.arc(2.5, riderShift * 0.95, 3.7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(3.2, -2.4 + riderShift * 0.95, 2.4, 4.8);
+
+    // Single Rear LED Tail/Brake Light
+    ctx.fillStyle = braking ? '#ff1e42' : '#a8142b';
+    ctx.fillRect(-19.5, -1.5 + latShift * 0.5, 2.0, 3.0);
+    if (braking) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const brkGrad = ctx.createRadialGradient(-19.5, latShift * 0.5, 1, -22, latShift * 0.5, 24);
+      brkGrad.addColorStop(0, 'rgba(255, 25, 60, 0.75)');
+      brkGrad.addColorStop(1, 'rgba(255, 25, 60, 0)');
+      ctx.fillStyle = brkGrad;
+      ctx.beginPath(); ctx.arc(-19.5, latShift * 0.5, 24, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
 
   function drawCarSprite(x, y, angle, roll, braking, isGhost, rotorGlow = 0) {
     ctx.save();
@@ -1339,6 +1519,12 @@ if (dom.carSpecSummary) {
 
     const spec = CAR_PRESETS[selectedCarKey];
     if (spec.isF1) { drawF1Sprite(braking, rotorGlow); ctx.restore(); return; }
+    if (spec.isBike) {
+      const interpLean = car.prevLean + (car.leanAngle - car.prevLean) * 0.5;
+      drawMotoGPSprite(interpLean, braking, rotorGlow);
+      ctx.restore();
+      return;
+    }
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1799,6 +1985,7 @@ if (dom.carSpecSummary) {
       else if (code === 'Digit2') selectCar('RX7');
       else if (code === 'Digit3') selectCar('GTR');
       else if (code === 'Digit4') selectCar('F1');
+      else if (code === 'Digit5') selectCar('ZXRR');
     }
 
     if (code === 'KeyT') {
@@ -1852,6 +2039,7 @@ if (dom.carSpecSummary) {
   bindBtn(dom.btnCarRX7, () => selectCar('RX7'));
   bindBtn(dom.btnCarGTR, () => selectCar('GTR'));
   bindBtn(dom.btnCarF1, () => selectCar('F1'));
+  bindBtn(dom.btnCarZXRR, () => selectCar('ZXRR'));
   bindBtn(dom.btnWeatherDry, () => setWeather(false));
   bindBtn(dom.btnWeatherRain, () => setWeather(true));
   bindBtn(dom.btnPaceOn, () => setPaceNotes(true));
