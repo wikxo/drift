@@ -359,6 +359,15 @@ html, body {
   border-color: var(--crimson);
   color: #ff6b86;
 }
+.hud-btn.bike-on {
+  background: rgba(57, 231, 95, 0.18);
+  border-color: #39e75f;
+  color: #6bf788;
+}
+.hud-btn.bike-on:hover {
+  background: #39e75f;
+  color: #000;
+}
 
 .hud-btn:hover {
   background: var(--amber);
@@ -617,8 +626,8 @@ html, body {
 
 .car-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
 }
 
 .two-grid {
@@ -696,6 +705,17 @@ html, body {
 
 .setup-pill.f1-pill.active strong {
   color: #ff6b86;
+}
+.setup-pill.bike-pill {
+  border-color: rgba(57, 231, 95, 0.35);
+}
+.setup-pill.bike-pill.active {
+  border-color: #39e75f;
+  background: rgba(57, 231, 95, 0.20);
+  box-shadow: 0 0 16px rgba(57, 231, 95, 0.32);
+}
+.setup-pill.bike-pill.active strong {
+  color: #79ff97;
 }
 
 .setup-pill.active-rain {
