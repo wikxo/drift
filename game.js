@@ -736,10 +736,9 @@ if (dom.carSpecSummary) {
 
     const spec = CAR_PRESETS[selectedCarKey];
 
-    car.prevX = car.x; car.prevY = car.y;
-    car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll; car.prevS = car.s;
-    cam.prevX = cam.x; cam.prevY = cam.y; cam.prevZoom = cam.zoom;
-
+   car.prevX = car.x; car.prevY = car.y;
+car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll;
+car.prevLean = car.leanAngle; car.prevS = car.s;
     if (overlayOpen || runFinished || runCrashed) {
       stepParticles(dt);
       audio.update(0.15, 0, 0, false, isRain, spec.audioPitch);
@@ -971,8 +970,14 @@ const tops = spec.gears === 8
     car.prevGear = car.gear;
     car.prevThrottle = throttleInput;
 
-    // Glowing Taillight Trails
-    if (spec.isBike) {
+   // Glowing Taillight Trails
+    if (car.speed > 90 && tickCount % 2 === 0) {
+      const maxLife = car.braking ? 0.36 : 0.22;
+      const intensity = Math.min(1, (car.speed - 90) / 380);
+      const tailDist = spec.isF1 ? 25.0 : 21.5;
+      const tailSpan = spec.isF1 ? 8.5 : 7.0;
+
+      if (spec.isBike) {
         tailTrailC.push({ x: car.x - nfx * 18.5, y: car.y - nfy * 18.5, life: maxLife, maxLife, intensity, braking: car.braking });
       } else {
         tailTrailL.push({ x: car.x - nfx * tailDist - nrx * tailSpan, y: car.y - nfy * tailDist - nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
@@ -981,6 +986,7 @@ const tops = spec.gears === 8
           tailTrailC.push({ x: car.x - nfx * 25.5, y: car.y - nfy * 25.5, life: 0.32, maxLife: 0.32, intensity: 1.0, braking: true });
         }
       }
+    }
     // Spline Projection & Exact 4-Corner OBB Guardrail Collision
     if (car.wallCooldown > 0) car.wallCooldown -= dt;
     let proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
@@ -993,10 +999,11 @@ const tops = spec.gears === 8
       car.x = barNode.x + barNode.nx * proj.latOffset;
       car.y = barNode.y + barNode.ny * proj.latOffset;
       const backSpd = -(car.vx * barNode.tx + car.vy * barNode.ty);
-      if (backSpd > 0) {
+    if (backSpd > 0) {
         car.vx += barNode.tx * backSpd;
         car.vy += barNode.ty * backSpd;
       }
+    }
 
     const courseHasGutters = gameMode === MODE_UNLIM || activeCourse.hasGutters;
     const wasInGutter = car.inGutter;
