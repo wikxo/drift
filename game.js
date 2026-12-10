@@ -2,6 +2,7 @@
   'use strict';
 
   const {
+    NODE_STEP,
     PASS_AXIS,
     SECTOR_POOL,
     TougeAudio,
@@ -15,10 +16,12 @@
   const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
   const GUTTER_KAPPA_MIN = 0.0024;
 
-  // Car Presets (Handling & Visual Styling)
+  const CAR_ORDER = ['AE86', 'RX7', 'GTR'];
   const CAR_PRESETS = {
     AE86: {
+      short: 'AE86',
       name: 'AE86 TRUENO',
+      summary: 'SPD: 184 KM/H  |  GRIP: HIGH  |  DRIFT: BALANCED',
       maxSpeed: 750,
       accel: 590,
       turnRate: 1.98,
@@ -33,7 +36,9 @@
       wing: false
     },
     RX7: {
+      short: 'RX-7',
       name: 'RX-7 FD3S',
+      summary: 'SPD: 189 KM/H  |  GRIP: LOOSE  |  DRIFT: EXTREME ANGLE',
       maxSpeed: 770,
       accel: 615,
       turnRate: 2.08,
@@ -48,7 +53,9 @@
       wing: true
     },
     GTR: {
+      short: 'GT-R',
       name: 'GT-R R32',
+      summary: 'SPD: 198 KM/H  |  GRIP: AWD RAIL  |  DRIFT: CONTROLLED',
       maxSpeed: 810,
       accel: 655,
       turnRate: 1.94,
@@ -154,6 +161,7 @@
     bannerToast: document.getElementById('bannerToast'),
     toastSub: document.getElementById('toastSub'),
     toastMain: document.getElementById('toastMain'),
+    btnCarHud: document.getElementById('btnCarHud'),
     btnWeatherHud: document.getElementById('btnWeatherHud'),
     btnMute: document.getElementById('btnMute'),
     btnMenu: document.getElementById('btnMenu'),
@@ -172,9 +180,14 @@
     ovBestTaScore: document.getElementById('ovBestTaScore'),
     ovHighScore: document.getElementById('ovHighScore'),
     ovMaxSectors: document.getElementById('ovMaxSectors'),
-    carGrid: document.getElementById('carGrid'),
+    btnCarAE86: document.getElementById('btnCarAE86'),
+    btnCarRX7: document.getElementById('btnCarRX7'),
+    btnCarGTR: document.getElementById('btnCarGTR'),
+    carSpecSummary: document.getElementById('carSpecSummary'),
     btnWeatherDry: document.getElementById('btnWeatherDry'),
     btnWeatherRain: document.getElementById('btnWeatherRain'),
+    btnPaceOn: document.getElementById('btnPaceOn'),
+    btnPaceOff: document.getElementById('btnPaceOff'),
     btnStartRun: document.getElementById('btnStartRun')
   };
 
@@ -192,6 +205,7 @@
   let gameMode = MODE_TA;
   let selectedCarKey = 'AE86';
   let isRain = false;
+  let paceNotesEnabled = true;
   let overlayOpen = true;
   let runFinished = false;
   let runCrashed = false;
@@ -225,7 +239,6 @@
   let floatingPopups = [];
   let currentGhostRec = [];
 
-  // Screen-space rain drops
   const rainDrops = [];
   for (let i = 0; i < 110; i++) {
     rainDrops.push({
@@ -247,7 +260,7 @@
     isDrifting: false, braking: false, handbraking: false,
     inGutter: false, rotorGlow: 0,
     rpmNorm: 0.2, gear: 1, prevGear: 1, prevThrottle: 0,
-    nearestArrayIdx: 10, s: 0, prevS: 0, latOffset: 0,
+    nearestArrayIdx: 28, s: 0, prevS: 0, latOffset: 0,
     prevRearL: null, prevRearR: null,
     wallCooldown: 0, wallTapCooldown: 0, wallFlashTimer: 0,
     backfireCooldown: 0, gutterPopupCooldown: 0
@@ -361,11 +374,49 @@
     floatingPopups.push({ x, y, text, color, life: 0.95, maxLife: 0.95 });
   }
 
-  function refreshWeatherUI() {
-    dom.btnWeatherDry.classList.toggle('active', !isRain);
-    dom.btnWeatherRain.classList.toggle('active-rain', isRain);
-    dom.btnWeatherHud.textContent = isRain ? 'RAIN' : 'DRY';
-    dom.btnWeatherHud.classList.toggle('rain-on', isRain);
+  function refreshSetupUI() {
+    const spec = CAR_PRESETS[selectedCarKey];
+    if (dom.btnCarAE86) dom.btnCarAE86.classList.toggle('active', selectedCarKey === 'AE86');
+    if (dom.btnCarRX7) dom.btnCarRX7.classList.toggle('active', selectedCarKey === 'RX7');
+    if (dom.btnCarGTR) dom.btnCarGTR.classList.toggle('active', selectedCarKey === 'GTR');
+    if (dom.carSpecSummary) dom.carSpecSummary.textContent = spec.summary;
+    if (dom.btnCarHud) dom.btnCarHud.textContent = `CAR: ${spec.short}`;
+
+    if (dom.btnWeatherDry) dom.btnWeatherDry.classList.toggle('active', !isRain);
+    if (dom.btnWeatherRain) dom.btnWeatherRain.classList.toggle('active-rain', isRain);
+    if (dom.btnWeatherHud) {
+      dom.btnWeatherHud.textContent = isRain ? 'RAIN' : 'DRY';
+      dom.btnWeatherHud.classList.toggle('rain-on', isRain);
+    }
+
+    if (dom.btnPaceOn) dom.btnPaceOn.classList.toggle('active', paceNotesEnabled);
+    if (dom.btnPaceOff) dom.btnPaceOff.classList.toggle('active', !paceNotesEnabled);
+    if (!paceNotesEnabled && dom.paceNote) {
+      dom.paceNote.classList.remove('visible', 'danger');
+    }
+  }
+
+  function selectCar(key, announce = false) {
+    if (!CAR_PRESETS[key]) return;
+    selectedCarKey = key;
+    refreshSetupUI();
+    updateHudStaticMode();
+    if (announce) {
+      showBannerToast('CHASSIS SWITCHED', CAR_PRESETS[key].name, 1200);
+    }
+  }
+
+  function setWeather(rain, announce = false) {
+    isRain = !!rain;
+    refreshSetupUI();
+    if (announce) {
+      showBannerToast('SURFACE CONDITIONS', isRain ? 'MIDNIGHT RAIN // SLICK' : 'DRY ASPHALT // MAX GRIP', 1300);
+    }
+  }
+
+  function setPaceNotes(enabled) {
+    paceNotesEnabled = !!enabled;
+    refreshSetupUI();
   }
 
   function refreshOverlayRecords() {
@@ -378,7 +429,7 @@
     dom.cardTimeAttack.classList.toggle('selected-ta', isTA);
     dom.cardUnlimited.classList.toggle('selected-unlim', !isTA);
     dom.btnStartRun.classList.toggle('cyan-btn', !isTA);
-    refreshWeatherUI();
+    refreshSetupUI();
   }
 
   function updateHudStaticMode() {
@@ -488,12 +539,16 @@
       activeNodes = fixedTrack.nodes;
       car.nearestArrayIdx = fixedTrack.startNodeIdx;
     } else {
-      unlimBuilder.reset(116);
+      const extraRearNodes = 18;
+      unlimBuilder.reset(116, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
       unlimNextSectorId = 1;
       unlimBag = [];
-      unlimBuilder.appendSegment(440, 0, 0, 'LAUNCH CHUTE', 116, true);
+      unlimBuilder.appendSegment(440 + extraRearNodes * NODE_STEP, 0, 0, 'LAUNCH CHUTE', 116, true);
+      const startIdx = 10 + extraRearNodes;
+      unlimBuilder.nodes[startIdx - 5].marker = 'START_BARRICADE';
+      unlimBuilder.nodes[startIdx + 3].marker = 'START_GANTRY';
       activeNodes = unlimBuilder.nodes;
-      car.nearestArrayIdx = 10;
+      car.nearestArrayIdx = startIdx;
       streamUnlimitedSectors();
     }
 
@@ -529,7 +584,7 @@
     cam.shake = 0;
     cam.radarAngle = spawn.angle;
 
-    dom.paceNote.classList.remove('visible', 'danger');
+    if (dom.paceNote) dom.paceNote.classList.remove('visible', 'danger');
     updateHudStaticMode();
   }
 
@@ -711,7 +766,7 @@
 
     if (brakeInput > 0 && curVF > 90) turnRate *= 1.14;
     if (handbrake && curVF > 70) turnRate *= 1.75;
-    if (car.inGutter) turnRate *= 1.16; // Gutter hook pulls nose cleanly around apex
+    if (car.inGutter) turnRate *= 1.16;
 
     const isSteeringIntoSlide = (shapedSteer * preSlip < -0.02) && absPreSlip > 0.14;
     const isCounterSteering = (shapedSteer * preSlip > 0.02) && absPreSlip > 0.14;
@@ -781,14 +836,13 @@
       car.braking = true;
     }
 
-    // Brake Rotor Heat Glow
     const targetRotor = (car.braking && Math.abs(vForward) > 130) ? Math.min(1, Math.abs(vForward) / 480) : 0;
     car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 8.0 : 3.2) * dt);
 
     const drag = vForward * 0.32 + vForward * Math.abs(vForward) * 0.00037;
     vForward = Math.max(-210, Math.min(maxSpeed + 50, vForward + (accelF - drag) * dt));
 
-    // 5. Lateral Tire Grip (Chassis + Rain + Gutter Hook)
+    // 5. Lateral Tire Grip
     const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
     const absSlip = Math.abs(slipNow);
     const hardCornering = Math.abs(car.steer) > 0.55 && vForward > 200;
@@ -803,7 +857,7 @@
     }
 
     if (isRain) latGrip *= 0.78;
-    if (car.inGutter) latGrip *= 1.42; // Gutter hook locks inside wheels on rails!
+    if (car.inGutter) latGrip *= 1.42;
 
     const maxLatStep = latGrip * dt;
     vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
@@ -850,21 +904,26 @@
     car.prevGear = car.gear;
     car.prevThrottle = throttleInput;
 
-    // Spline Projection, Gutter Hook & Guardrail OBB Collision
+    // Spline Projection, Start Barricade Bump & Guardrail Collision
     if (car.wallCooldown > 0) car.wallCooldown -= dt;
     const proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
     car.nearestArrayIdx = proj.arrayIdx;
     car.s = proj.s;
     car.latOffset = proj.latOffset;
 
-    if (car.s < activeNodes[3].s) {
-      const nStart = activeNodes[4];
-      car.x = nStart.x;
-      car.y = nStart.y;
-      car.vx = car.vy = 0;
+    // Stop cleanly against the starting barricade behind the car
+    const minAllowedS = scoreState.startS - 92;
+    if (activeNodes[0].id === 0 && car.s < minAllowedS) {
+      const barNode = activeNodes[Math.min(activeNodes.length - 1, 24)];
+      car.x = barNode.x + barNode.nx * proj.latOffset;
+      car.y = barNode.y + barNode.ny * proj.latOffset;
+      if (car.vy > 0) {
+        car.vx *= 0.4;
+        car.vy = 0;
+      }
     }
 
-    // Gutter Hook Detection (inside apex trough of sharp bends & hairpins)
+    // Gutter Hook Detection
     const wasInGutter = car.inGutter;
     if (Math.abs(proj.kappa) > GUTTER_KAPPA_MIN && car.speed > 130) {
       const innerSide = proj.kappa > 0 ? 1 : -1;
@@ -1005,7 +1064,6 @@
         if (scoreState.comboTimer <= 0) bankActiveDrift();
       }
 
-      // Tick Progression & Ghost Recording (includes s for live delta timer)
       tickCount++;
       runTime = tickCount * FIXED_DT;
       scoreState.distanceMeters = Math.max(scoreState.distanceMeters, Math.floor((car.s - scoreState.startS) / 14));
@@ -1061,8 +1119,8 @@
   // PACE-NOTE LOOKAHEAD DETECTOR
   // ==========================================================================
   function updatePaceNotes() {
-    if (overlayOpen || runFinished || runCrashed || !runStarted) {
-      dom.paceNote.classList.remove('visible', 'danger');
+    if (!paceNotesEnabled || overlayOpen || runFinished || runCrashed || !runStarted) {
+      if (dom.paceNote) dom.paceNote.classList.remove('visible', 'danger');
       return;
     }
 
@@ -1115,34 +1173,208 @@
   }
 
   // ==========================================================================
-  // WORLD, CAR, GHOST & MINIMAP RENDERING
+  // ROAD SIGNS, BARRICADES, GANTRIES & CAR RENDERING
   // ==========================================================================
-  function drawGateBanner(node, isFinish) {
+  function drawGateRoadPaint(node, isFinish) {
     ctx.save();
     ctx.translate(node.x, node.y);
-    ctx.rotate(node.angle);
+    ctx.rotate(node.angle + Math.PI * 0.5);
 
     const hw = node.halfWidth;
     if (isFinish) {
       const sq = 12;
-      const rows = Math.floor((hw * 2) / sq);
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < 2; c++) {
-          ctx.fillStyle = (r + c) % 2 === 0 ? '#f0f4ff' : '#121620';
-          ctx.fillRect(-sq + c * sq, -hw + r * sq, sq, sq);
+      const cols = Math.floor((hw * 2) / sq);
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < 2; r++) {
+          ctx.fillStyle = (c + r) % 2 === 0 ? '#f0f4ff' : '#121620';
+          ctx.fillRect(-hw + c * sq, -sq + r * sq, sq, sq);
         }
       }
     } else {
-      ctx.fillStyle = 'rgba(255, 158, 44, 0.85)';
-      ctx.fillRect(-5, -hw, 10, hw * 2);
-    }
+      // Crisp white & amber Touge Start Line + Asphalt Stencil
+      ctx.fillStyle = 'rgba(240, 245, 255, 0.85)';
+      ctx.fillRect(-hw + 4, -4, (hw - 4) * 2, 8);
 
-    ctx.strokeStyle = isFinish ? '#00f0ff' : '#ff9e2c';
+      ctx.strokeStyle = 'rgba(255, 158, 44, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-26, 22, 52, 62); // Starting grid box
+
+      ctx.fillStyle = 'rgba(235, 242, 255, 0.22)';
+      ctx.font = 'bold 18px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('START', 0, -24);
+    }
+    ctx.restore();
+  }
+
+  function drawRoadBarricade(node) {
+    ctx.save();
+    ctx.translate(node.x, node.y);
+    ctx.rotate(node.angle + Math.PI * 0.5);
+
+    const hw = node.halfWidth;
+    const span = (hw - 8) * 2;
+
+    // Diagonal painted closed-zone hatch marks behind barricade
+    ctx.strokeStyle = 'rgba(255, 180, 40, 0.20)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(0, -hw - 10);
-    ctx.lineTo(0, hw + 10);
+    for (let x = -hw + 14; x < hw - 14; x += 22) {
+      ctx.moveTo(x, 12);
+      ctx.lineTo(x + 12, 34);
+    }
     ctx.stroke();
+
+    // Drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(-hw + 6, -6, span + 4, 16);
+
+    // Yellow & Black Hazard Striped Barricade Beam
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-hw + 8, -7, span, 12);
+    ctx.clip();
+    ctx.fillStyle = '#e5a922';
+    ctx.fillRect(-hw + 8, -7, span, 12);
+    ctx.fillStyle = '#151820';
+    for (let x = -hw - 16; x < hw + 16; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, -9);
+      ctx.lineTo(x + 12, -9);
+      ctx.lineTo(x + 2, 7);
+      ctx.lineTo(x - 10, 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = '#384354';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-hw + 8, -7, span, 12);
+
+    // Reflective Traffic Cones in front of barricade
+    for (const cx of [-hw * 0.62, -hw * 0.22, hw * 0.22, hw * 0.62]) {
+      ctx.fillStyle = '#ff5a1f';
+      ctx.beginPath();
+      ctx.arc(cx, -16, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f2f6ff';
+      ctx.beginPath();
+      ctx.arc(cx, -16, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pulsing Amber Warning Beacons
+    const pulse = 0.45 + 0.55 * Math.abs(Math.sin(performance.now() * 0.0045));
+    for (const bx of [-hw * 0.55, hw * 0.55]) {
+      ctx.fillStyle = '#ffaa22';
+      ctx.beginPath();
+      ctx.arc(bx, -1, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(bx, -1, 1, bx, -1, 24);
+      g.addColorStop(0, `rgba(255, 165, 30, ${0.55 * pulse})`);
+      g.addColorStop(1, 'rgba(255, 165, 30, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, -1, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function drawOverheadGantry(node, isFinish) {
+    ctx.save();
+    ctx.translate(node.x, node.y);
+    ctx.rotate(node.angle + Math.PI * 0.5);
+
+    const hw = node.halfWidth;
+    const postX = hw + 13;
+
+    // Ground cast shadow of the overhead truss
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.40)';
+    ctx.fillRect(-postX, 6, postX * 2, 14);
+
+    // Side steel support pillars
+    ctx.fillStyle = '#5c6b80';
+    ctx.fillRect(-postX - 5, -7, 10, 14);
+    ctx.fillRect(postX - 5, -7, 10, 14);
+    ctx.strokeStyle = '#9db0c9';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-postX - 5, -7, 10, 14);
+    ctx.strokeRect(postX - 5, -7, 10, 14);
+
+    // Overhead Metallic Truss Beam
+    ctx.fillStyle = '#2c3545';
+    ctx.fillRect(-postX, -5, postX * 2, 10);
+    ctx.strokeStyle = '#7e92ad';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-postX, -5, postX * 2, 10);
+
+    // Japanese Mountain Pass Reflective Highway Sign Board
+    const signW = isFinish ? 148 : 176;
+    const signH = 28;
+    ctx.fillStyle = isFinish ? '#101826' : '#0f5c3a';
+    ctx.beginPath();
+    ctx.roundRect(-signW * 0.5, -signH * 0.5, signW, signH, 4);
+    ctx.fill();
+
+    ctx.strokeStyle = isFinish ? '#00f0ff' : '#eef5ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-signW * 0.5 + 2.5, -signH * 0.5 + 2.5, signW - 5, signH - 5, 2.5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = isFinish
+      ? 'FINISH // AKINA'
+      : (gameMode === MODE_TA ? '▲ MT. AKINA PASS ▲' : '▲ TOUGE SHUFFLE ▲');
+    ctx.fillText(label, 0, 0.5);
+
+    // Overhead Sign Illumination Glow
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glowColor = isFinish ? 'rgba(0, 240, 255, 0.22)' : 'rgba(255, 195, 95, 0.20)';
+    for (const lx of [-signW * 0.34, signW * 0.34]) {
+      const lg = ctx.createRadialGradient(lx, 0, 2, lx, 0, 34);
+      lg.addColorStop(0, glowColor);
+      lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(lx, 0, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Roadside Yellow Diamond Caution Sign on right shoulder at Start Gate
+    if (!isFinish) {
+      const sx = postX + 18;
+      const sy = -18;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.PI * 0.25);
+      ctx.fillStyle = '#f2b824';
+      ctx.strokeStyle = '#141820';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-9, -9, 18, 18);
+      ctx.strokeRect(-9, -9, 18, 18);
+      ctx.restore();
+
+      ctx.fillStyle = '#141820';
+      ctx.font = 'bold 12px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', sx, sy + 0.5);
+    }
+
     ctx.restore();
   }
 
@@ -1166,7 +1398,6 @@
 
     const spec = CAR_PRESETS[selectedCarKey];
 
-    // Headlight Dual Cone Beams (brighter wet reflection in rain)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beamGrad = ctx.createLinearGradient(18, 0, 260, 0);
@@ -1183,13 +1414,11 @@
     }
     ctx.restore();
 
-    // Drop Shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
     ctx.roundRect(-24, -13 + roll * 2, 47, 26, 5);
     ctx.fill();
 
-    // Brake Rotor Heat Glow (peeking inside wheel wells when braking at speed)
     if (rotorGlow > 0.06) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -1202,7 +1431,6 @@
       ctx.restore();
     }
 
-    // Chassis Base
     ctx.fillStyle = spec.trimColor;
     ctx.beginPath();
     ctx.roundRect(-22, -11, 44, 22, 3.5);
@@ -1211,19 +1439,16 @@
     ctx.fillStyle = spec.bodyColor;
     ctx.fillRect(-18, -10.2, 36, 20.4);
 
-    // Side Trim / Panda Stripe
     if (spec.stripe) {
       ctx.fillStyle = spec.trimColor;
       ctx.fillRect(-18, -10.6, 36, 1.8);
       ctx.fillRect(-18, 8.8, 36, 1.8);
     }
 
-    // Headlights
     ctx.fillStyle = '#fff5cc';
     ctx.fillRect(18, -9.2, 3.5, 4.5);
     ctx.fillRect(18, 4.7, 3.5, 4.5);
 
-    // Cabin & Roof with 2.5D Body Roll
     const rShift = roll * 2.3;
     ctx.fillStyle = '#0d1320';
     ctx.beginPath();
@@ -1233,18 +1458,15 @@
     ctx.fillStyle = spec.roofColor;
     ctx.fillRect(-10, -6.8 + rShift, 13, 13.6);
 
-    // Hood lines
     ctx.strokeStyle = 'rgba(20, 26, 38, 0.35)';
     ctx.lineWidth = 1;
     ctx.strokeRect(10, -7.2, 8, 14.4);
 
-    // Rear GT Wing for RX-7 & GT-R
     if (spec.wing) {
       ctx.fillStyle = spec.trimColor;
       ctx.fillRect(-21.5, -10.4, 3.5, 20.8);
     }
 
-    // Taillights
     ctx.fillStyle = braking ? '#ff1e42' : '#8f1628';
     ctx.fillRect(-22.2, -9.5, 2.5, 5.5);
     ctx.fillRect(-22.2, 4.0, 2.5, 5.5);
@@ -1288,6 +1510,8 @@
     const iStart = Math.max(0, car.nearestArrayIdx - 70);
     const iEnd = Math.min(nodes.length - 1, car.nearestArrayIdx + 115);
 
+    const overheadGantries = [];
+
     if (iEnd > iStart + 1) {
       // 1. Dark Forested Drop-Off Shoulder
       ctx.beginPath();
@@ -1305,7 +1529,7 @@
       ctx.fillStyle = isRain ? '#080e17' : '#0c131d';
       ctx.fill();
 
-      // 2. Dark Slate Asphalt Surface (darker & sleeker in rain)
+      // 2. Dark Slate Asphalt Surface
       ctx.beginPath();
       for (let i = iStart; i <= iEnd; i++) {
         const n = nodes[i];
@@ -1333,7 +1557,7 @@
       }
       ctx.stroke();
 
-      // 4. Red & White Apex Rumble Curbs + Inner Drainage Gutter on Sharp Bends
+      // 4. Apex Curbs & Inner Drainage Gutters
       for (let i = iStart; i < iEnd; i++) {
         const n0 = nodes[i];
         const n1 = nodes[i + 1];
@@ -1341,7 +1565,6 @@
         if (absK > 0.0015) {
           const innerSide = n0.kappa > 0 ? 1 : -1;
 
-          // Inner Drainage Gutter (Fujiwara Hook Zone)
           if (absK > GUTTER_KAPPA_MIN) {
             ctx.lineWidth = 14;
             ctx.strokeStyle = '#090d14';
@@ -1350,7 +1573,6 @@
             ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 11), n1.y + n1.ny * innerSide * (n1.halfWidth - 11));
             ctx.stroke();
 
-            // Subtle cyan/steel gutter lip highlight
             ctx.lineWidth = 2;
             ctx.strokeStyle = (n0.id % 2 === 0) ? 'rgba(0, 240, 255, 0.36)' : 'rgba(130, 155, 185, 0.25)';
             ctx.beginPath();
@@ -1368,13 +1590,18 @@
         }
       }
 
-      // 5. Start & Finish Gates (Mode A)
-      if (gameMode === MODE_TA) {
-        if (fixedTrack.startNodeIdx >= iStart && fixedTrack.startNodeIdx <= iEnd) {
-          drawGateBanner(nodes[fixedTrack.startNodeIdx], false);
-        }
-        if (fixedTrack.finishNodeIdx >= iStart && fixedTrack.finishNodeIdx <= iEnd) {
-          drawGateBanner(nodes[fixedTrack.finishNodeIdx], true);
+      // 5. Road Surface Gate Paint & Barricades (collect Overhead Gantries to render above the car)
+      for (let i = iStart; i <= iEnd; i++) {
+        const n = nodes[i];
+        if (!n.marker) continue;
+        if (n.marker === 'START_BARRICADE' || n.marker === 'END_BARRICADE') {
+          drawRoadBarricade(n);
+        } else if (n.marker === 'START_GANTRY') {
+          drawGateRoadPaint(n, false);
+          overheadGantries.push({ node: n, isFinish: false });
+        } else if (n.marker === 'FINISH_GANTRY') {
+          drawGateRoadPaint(n, true);
+          overheadGantries.push({ node: n, isFinish: true });
         }
       }
 
@@ -1501,7 +1728,12 @@
     // 12. Player Car
     drawCarSprite(interpX, interpY, interpAngle, car.bodyRoll, car.braking, false, car.rotorGlow);
 
-    // 13. Guardrail Sparks
+    // 13. Overhead Road Sign Gantries (drawn above car so you drive underneath)
+    for (const g of overheadGantries) {
+      drawOverheadGantry(g.node, g.isFinish);
+    }
+
+    // 14. Guardrail Sparks
     ctx.lineWidth = 2;
     for (const p of sparkParticles) {
       const t = Math.max(0, p.life / p.maxLife);
@@ -1512,7 +1744,7 @@
       ctx.stroke();
     }
 
-    // 14. Sodium-Vapor Streetlamp Pools (plus wet asphalt sheen in Rain)
+    // 15. Sodium-Vapor Streetlamp Pools
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = iStart; i <= iEnd; i++) {
@@ -1541,7 +1773,7 @@
     }
     ctx.restore();
 
-    // 15. Floating Callouts
+    // 16. Floating Callouts
     ctx.font = 'italic 900 15px "Courier New", monospace';
     ctx.textAlign = 'center';
     for (const p of floatingPopups) {
@@ -1552,7 +1784,7 @@
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // 16. Midnight Rain Viewport Overlay
+    // 17. Midnight Rain Viewport Overlay
     if (isRain) {
       ctx.save();
       ctx.strokeStyle = 'rgba(185, 220, 255, 0.24)';
@@ -1566,7 +1798,7 @@
       ctx.restore();
     }
 
-    // 17. Subtle Initial-D Peripheral Speed Lines
+    // 18. Subtle Initial-D Peripheral Speed Lines
     if (car.speed > 550 || (car.isDrifting && scoreState.multiplier >= 3)) {
       const intensity = Math.min(0.26, ((car.speed - 510) / 300) * 0.2 + (scoreState.multiplier >= 3 ? 0.1 : 0));
       if (intensity > 0.02) {
@@ -1665,7 +1897,6 @@
       dom.valPrimary.textContent = formatTime(runTime);
       dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
 
-      // Live Ghost Split Delta
       if (records.taGhost && records.taGhost.length > 0 && runStarted) {
         const gf = records.taGhost[Math.min(records.taGhost.length - 1, tickCount)];
         if (gf.length >= 5) {
@@ -1744,7 +1975,15 @@
 
     if (!isDown) return;
 
-    if (code === 'KeyR') {
+    if (overlayOpen) {
+      if (code === 'Digit1') selectCar('AE86');
+      else if (code === 'Digit2') selectCar('RX7');
+      else if (code === 'Digit3') selectCar('GTR');
+    }
+
+    if (code === 'KeyT') {
+      setWeather(!isRain, !overlayOpen);
+    } else if (code === 'KeyR') {
       dom.resultBanner.classList.remove('visible', 'crash');
       overlayOpen = false;
       dom.overlay.classList.add('hidden');
@@ -1761,6 +2000,7 @@
         openPauseMenu();
       }
     } else if (code === 'Enter' && overlayOpen) {
+      e.preventDefault();
       dom.btnStartRun.click();
     }
   }
@@ -1778,38 +2018,34 @@
     if (gameMode !== MODE_UNLIM) setMode(MODE_UNLIM, false);
   });
 
-  dom.carGrid.querySelectorAll('.setup-pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  function bindBtn(el, handler) {
+    if (!el) return;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
       audio.init();
-      selectedCarKey = btn.dataset.car;
-      dom.carGrid.querySelectorAll('.setup-pill').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      updateHudStaticMode();
+      handler();
+      el.blur();
     });
+  }
+
+  bindBtn(dom.btnCarAE86, () => selectCar('AE86'));
+  bindBtn(dom.btnCarRX7, () => selectCar('RX7'));
+  bindBtn(dom.btnCarGTR, () => selectCar('GTR'));
+  bindBtn(dom.btnWeatherDry, () => setWeather(false));
+  bindBtn(dom.btnWeatherRain, () => setWeather(true));
+  bindBtn(dom.btnPaceOn, () => setPaceNotes(true));
+  bindBtn(dom.btnPaceOff, () => setPaceNotes(false));
+
+  bindBtn(dom.btnCarHud, () => {
+    const nextIdx = (CAR_ORDER.indexOf(selectedCarKey) + 1) % CAR_ORDER.length;
+    selectCar(CAR_ORDER[nextIdx], true);
   });
 
-  dom.btnWeatherDry.addEventListener('click', () => {
-    audio.init();
-    isRain = false;
-    refreshWeatherUI();
+  bindBtn(dom.btnWeatherHud, () => {
+    setWeather(!isRain, true);
   });
 
-  dom.btnWeatherRain.addEventListener('click', () => {
-    audio.init();
-    isRain = true;
-    refreshWeatherUI();
-  });
-
-  dom.btnWeatherHud.addEventListener('click', () => {
-    audio.init();
-    isRain = !isRain;
-    refreshWeatherUI();
-    dom.btnWeatherHud.blur();
-    showBannerToast('SURFACE CONDITIONS', isRain ? 'MIDNIGHT RAIN // SLICK' : 'DRY ASPHALT // MAX GRIP', 1300);
-  });
-
-  dom.btnStartRun.addEventListener('click', () => {
-    audio.init();
+  bindBtn(dom.btnStartRun, () => {
     if (runFinished || runCrashed) {
       dom.resultBanner.classList.remove('visible', 'crash');
       resetRun();
@@ -1825,16 +2061,12 @@
     }
   });
 
-  dom.btnMute.addEventListener('click', () => {
-    audio.init();
+  bindBtn(dom.btnMute, () => {
     const muted = audio.toggleMute();
     dom.btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
-    dom.btnMute.blur();
   });
 
-  dom.btnMenu.addEventListener('click', () => {
-    audio.init();
-    dom.btnMenu.blur();
+  bindBtn(dom.btnMenu, () => {
     openPauseMenu();
   });
 
