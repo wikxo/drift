@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MIDNIGHT TOUGE // 2D Arcade Mountain Pass Drifter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- ARCADE TELEMETRY HUD -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="telemetry-card" id="telemetryCard">
+        <div class="mode-badge" id="hudModeName">MODE A // TIME-ATTACK</div>
+        <div class="stat-row">
+          <span class="stat-label" id="lblPrimary">RUN TIME</span>
+          <span class="stat-val highlight" id="valPrimary">00:00.00</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label" id="lblSecondary">BEST TIME</span>
+          <span class="stat-val" id="valSecondary">--:--.--</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label" id="lblTertiary">DRIFT SCORE</span>
+          <span class="stat-val" id="valTertiary">0</span>
+        </div>
+      </div>
+
+      <div class="drift-panel inactive" id="driftPanel">
+        <div class="drift-header">
+          <span id="driftStatusLbl">CHAIN DRIFT</span>
+          <span class="mult-badge" id="multVal">1x</span>
+        </div>
+        <div class="drift-pts" id="activeDriftVal">+0</div>
+        <div class="bar-wrap" title="Next Multiplier Charge">
+          <div class="bar-fill" id="multProgressFill"></div>
+        </div>
+        <div class="bar-wrap small" title="Combo Chain Window">
+          <div class="bar-fill timer-bar" id="comboTimerFill"></div>
+        </div>
+      </div>
+
+      <div class="minimap-box">
+        <div class="minimap-title">
+          <span id="minimapTitle">MT. AKINA PASS</span>
+          <span id="minimapSub">GHOST</span>
+        </div>
+        <canvas id="minimapCanvas" width="164" height="164"></canvas>
+      </div>
+    </div>
+
+    <div id="bannerToast">
+      <div class="toast-sub" id="toastSub">SECTOR CLEARED</div>
+      <div class="toast-main" id="toastMain">TIGHT 180 HAIRPIN</div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="controls-bar">
+        <span><span class="key-pill">WASD / ARROWS</span>DRIVE</span>
+        <span><span class="key-pill">SPACE</span>HANDBRAKE</span>
+        <span><span class="key-pill">R</span>RETRY</span>
+        <span><span class="key-pill">M</span>MODE</span>
+        <span><span class="key-pill">ESC</span>MENU</span>
+        <button class="hud-btn" id="btnMute">SFX: ON</button>
+        <button class="hud-btn" id="btnMenu">PAUSE</button>
+      </div>
+
+      <div class="speedo-card">
+        <div class="speedo-top">
+          <span class="gear-box" id="gearVal">1</span>
+          <div>
+            <span class="speed-num" id="speedVal">0</span><span class="speed-unit">KM/H</span>
+          </div>
+        </div>
+        <div class="rpm-strip" id="rpmStrip"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TITLE / PAUSE / RUN SUMMARY OVERLAY -->
+  <div id="overlay">
+    <div class="modal-box">
+      <div class="title-kicker" id="ovKicker">INITIAL D // DOWNHILL SPEC</div>
+      <div class="title-main" id="ovTitle">MIDNIGHT TOUGE</div>
+      <div class="title-desc" id="ovDesc">
+        Master weight transfer, handbrake initiation, and counter-steering down a midnight mountain pass. Choose your mode:
+      </div>
+
+      <div class="result-banner" id="resultBanner">
+        <div class="res-headline" id="resHeadline">RUN COMPLETE!</div>
+        <div class="res-details" id="resDetails"></div>
+      </div>
+
+      <div class="mode-grid">
+        <div class="mode-card selected-ta" id="cardTimeAttack">
+          <div class="mc-tag">MODE A // FIXED COURSE + 60HZ GHOST</div>
+          <div class="mc-title">TOUGE TIME-ATTACK</div>
+          <div class="mc-body">
+            Attack the signature Mt. Akina downhill pass against your personal cyan Ghost car. Guardrail impacts spawn sparks, scrub speed, and kill active combos.
+          </div>
+          <div class="mc-record">
+            <span>BEST: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
+            <span>BEST DRIFT: <strong id="ovBestTaScore">0</strong></span>
+          </div>
+        </div>
+
+        <div class="mode-card unlim-card" id="cardUnlimited">
+          <div class="mc-tag">MODE B // PROCEDURAL SUDDEN-DEATH</div>
+          <div class="mc-title">UNLIMITED SHUFFLE</div>
+          <div class="mc-body">
+            Endless C1-stitched Touge sectors streamed dynamically ahead. Sudden-death guardrail crash rules—road narrows and tightens every 5 sectors cleared!
+          </div>
+          <div class="mc-record">
+            <span>HIGH SCORE: <strong id="ovHighScore" class="cyan-txt">0</strong></span>
+            <span>MAX SECTORS: <strong id="ovMaxSectors">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="controls-summary">
+          <div><span class="key-pill">W / UP</span>Gas &nbsp; <span class="key-pill">S / DOWN</span>Brake/Rev &nbsp; <span class="key-pill">A D / L R</span>Steer &amp; Counter-Steer</div>
+          <div><span class="key-pill">SPACE</span>Handbrake Drift &nbsp; <span class="key-pill">R</span>Instant Restart &nbsp; <span class="key-pill">M</span>Toggle Mode</div>
+        </div>
+        <button class="start-btn" id="btnStartRun">LAUNCH RUN [ENTER]</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="track.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
