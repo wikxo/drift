@@ -13,8 +13,57 @@
   const MODE_TA = 'TIME_ATTACK';
   const MODE_UNLIM = 'UNLIMITED';
   const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
+  const GUTTER_KAPPA_MIN = 0.0024;
 
-  // Bumped storage keys to v2 so old downward-track ghosts don't conflict with the new upward course
+  // Car Presets (Handling & Visual Styling)
+  const CAR_PRESETS = {
+    AE86: {
+      name: 'AE86 TRUENO',
+      maxSpeed: 750,
+      accel: 590,
+      turnRate: 1.98,
+      latGrip: 780,
+      slideGripDrop: 355,
+      hbGrip: 245,
+      driftKick: 1.85,
+      bodyColor: '#eef2f9',
+      roofColor: '#dfe6f2',
+      trimColor: '#181c24',
+      stripe: true,
+      wing: false
+    },
+    RX7: {
+      name: 'RX-7 FD3S',
+      maxSpeed: 770,
+      accel: 615,
+      turnRate: 2.08,
+      latGrip: 710,
+      slideGripDrop: 385,
+      hbGrip: 210,
+      driftKick: 2.18,
+      bodyColor: '#ffd43b',
+      roofColor: '#f0be1c',
+      trimColor: '#1a1c22',
+      stripe: false,
+      wing: true
+    },
+    GTR: {
+      name: 'GT-R R32',
+      maxSpeed: 810,
+      accel: 655,
+      turnRate: 1.94,
+      latGrip: 895,
+      slideGripDrop: 285,
+      hbGrip: 285,
+      driftKick: 1.52,
+      bodyColor: '#6f7c8c',
+      roofColor: '#8795a6',
+      trimColor: '#151922',
+      stripe: false,
+      wing: true
+    }
+  };
+
   const STORAGE_KEYS = {
     TA_BEST_TIME: 'touge_ta_best_time_v2',
     TA_BEST_SCORE: 'touge_ta_best_score_v2',
@@ -85,6 +134,8 @@
     hudModeName: document.getElementById('hudModeName'),
     lblPrimary: document.getElementById('lblPrimary'),
     valPrimary: document.getElementById('valPrimary'),
+    deltaRow: document.getElementById('deltaRow'),
+    valDelta: document.getElementById('valDelta'),
     lblSecondary: document.getElementById('lblSecondary'),
     valSecondary: document.getElementById('valSecondary'),
     lblTertiary: document.getElementById('lblTertiary'),
@@ -97,9 +148,13 @@
     comboTimerFill: document.getElementById('comboTimerFill'),
     minimapTitle: document.getElementById('minimapTitle'),
     minimapSub: document.getElementById('minimapSub'),
+    paceNote: document.getElementById('paceNote'),
+    pnArrow: document.getElementById('pnArrow'),
+    pnText: document.getElementById('pnText'),
     bannerToast: document.getElementById('bannerToast'),
     toastSub: document.getElementById('toastSub'),
     toastMain: document.getElementById('toastMain'),
+    btnWeatherHud: document.getElementById('btnWeatherHud'),
     btnMute: document.getElementById('btnMute'),
     btnMenu: document.getElementById('btnMenu'),
     gearVal: document.getElementById('gearVal'),
@@ -117,6 +172,9 @@
     ovBestTaScore: document.getElementById('ovBestTaScore'),
     ovHighScore: document.getElementById('ovHighScore'),
     ovMaxSectors: document.getElementById('ovMaxSectors'),
+    carGrid: document.getElementById('carGrid'),
+    btnWeatherDry: document.getElementById('btnWeatherDry'),
+    btnWeatherRain: document.getElementById('btnWeatherRain'),
     btnStartRun: document.getElementById('btnStartRun')
   };
 
@@ -132,6 +190,8 @@
   };
 
   let gameMode = MODE_TA;
+  let selectedCarKey = 'AE86';
+  let isRain = false;
   let overlayOpen = true;
   let runFinished = false;
   let runCrashed = false;
@@ -161,8 +221,20 @@
   let skidWriteIdx = 0;
   let smokeParticles = [];
   let sparkParticles = [];
+  let flameParticles = [];
   let floatingPopups = [];
   let currentGhostRec = [];
+
+  // Screen-space rain drops
+  const rainDrops = [];
+  for (let i = 0; i < 110; i++) {
+    rainDrops.push({
+      x: Math.random() * 1920,
+      y: Math.random() * 1080,
+      len: 14 + Math.random() * 18,
+      spd: 760 + Math.random() * 340
+    });
+  }
 
   const keys = { up: false, down: false, left: false, right: false, handbrake: false };
 
@@ -173,9 +245,12 @@
     angVel: 0, steer: 0, bodyRoll: 0,
     vForward: 0, vLat: 0, speed: 0, slipAngle: 0,
     isDrifting: false, braking: false, handbraking: false,
-    rpmNorm: 0.2, gear: 1,
+    inGutter: false, rotorGlow: 0,
+    rpmNorm: 0.2, gear: 1, prevGear: 1, prevThrottle: 0,
     nearestArrayIdx: 10, s: 0, prevS: 0, latOffset: 0,
-    prevRearL: null, prevRearR: null, wallCooldown: 0
+    prevRearL: null, prevRearR: null,
+    wallCooldown: 0, wallTapCooldown: 0, wallFlashTimer: 0,
+    backfireCooldown: 0, gutterPopupCooldown: 0
   };
 
   const scoreState = {
@@ -183,10 +258,11 @@
     activeRaw: 0,
     multiplier: 1,
     comboTimer: 0,
-    maxComboTime: 1.85, // Generous window to link switchback drifts cleanly
+    maxComboTime: 1.85,
     sectorsCleared: 0,
     startS: 0,
-    distanceMeters: 0
+    distanceMeters: 0,
+    smoothedDelta: 0
   };
 
   const cam = { x: 0, y: 0, zoom: 1.0, shake: 0, radarAngle: PASS_AXIS };
@@ -261,6 +337,7 @@
       cx, cy,
       trackAngle,
       nx, ny,
+      kappa: n0.kappa + (n1.kappa - n0.kappa) * bestT,
       latOffset: (px - cx) * nx + (py - cy) * ny,
       halfWidth: n0.halfWidth + (n1.halfWidth - n0.halfWidth) * bestT,
       sectorId: n0.sectorId,
@@ -269,7 +346,7 @@
   }
 
   // ==========================================================================
-  // HUD, OVERLAYS & MODE SWITCHING
+  // HUD, OVERLAYS & SETUP CONTROLS
   // ==========================================================================
   let toastTimer = null;
   function showBannerToast(sub, main, ms = 2000) {
@@ -284,6 +361,13 @@
     floatingPopups.push({ x, y, text, color, life: 0.95, maxLife: 0.95 });
   }
 
+  function refreshWeatherUI() {
+    dom.btnWeatherDry.classList.toggle('active', !isRain);
+    dom.btnWeatherRain.classList.toggle('active-rain', isRain);
+    dom.btnWeatherHud.textContent = isRain ? 'RAIN' : 'DRY';
+    dom.btnWeatherHud.classList.toggle('rain-on', isRain);
+  }
+
   function refreshOverlayRecords() {
     dom.ovBestTime.textContent = formatTime(records.taBestTime);
     dom.ovBestTaScore.textContent = records.taBestScore.toLocaleString();
@@ -294,11 +378,13 @@
     dom.cardTimeAttack.classList.toggle('selected-ta', isTA);
     dom.cardUnlimited.classList.toggle('selected-unlim', !isTA);
     dom.btnStartRun.classList.toggle('cyan-btn', !isTA);
+    refreshWeatherUI();
   }
 
   function updateHudStaticMode() {
     const isTA = gameMode === MODE_TA;
-    dom.hudModeName.textContent = isTA ? 'MODE A // TIME-ATTACK' : 'MODE B // UNLIMITED TOUGE';
+    const spec = CAR_PRESETS[selectedCarKey];
+    dom.hudModeName.textContent = isTA ? `TIME-ATTACK // ${spec.name}` : `UNLIMITED // ${spec.name}`;
     dom.hudModeName.classList.toggle('unlimited', !isTA);
     dom.telemetryCard.classList.toggle('unlimited-border', !isTA);
 
@@ -394,6 +480,7 @@
     skidWriteIdx = 0;
     smokeParticles = [];
     sparkParticles = [];
+    flameParticles = [];
     floatingPopups = [];
     currentGhostRec = [];
 
@@ -416,13 +503,16 @@
     car.angle = car.prevAngle = spawn.angle;
     car.vx = car.vy = car.angVel = car.steer = car.bodyRoll = 0;
     car.vForward = car.vLat = car.speed = car.slipAngle = 0;
-    car.isDrifting = car.braking = car.handbraking = false;
+    car.isDrifting = car.braking = car.handbraking = car.inGutter = false;
+    car.rotorGlow = 0;
     car.rpmNorm = 0.18;
-    car.gear = 1;
+    car.gear = car.prevGear = 1;
+    car.prevThrottle = 0;
     car.s = car.prevS = spawn.s;
     car.latOffset = 0;
     car.prevRearL = car.prevRearR = null;
-    car.wallCooldown = 0;
+    car.wallCooldown = car.wallTapCooldown = car.wallFlashTimer = 0;
+    car.backfireCooldown = car.gutterPopupCooldown = 0;
 
     scoreState.totalScore = 0;
     scoreState.activeRaw = 0;
@@ -431,19 +521,20 @@
     scoreState.sectorsCleared = 0;
     scoreState.startS = spawn.s;
     scoreState.distanceMeters = 0;
+    scoreState.smoothedDelta = 0;
 
-    // Position camera ahead (upward) so car starts comfortably in the lower-middle screen
     cam.x = car.x + Math.cos(car.angle) * 95;
     cam.y = car.y + Math.sin(car.angle) * 95;
     cam.zoom = 1.02;
     cam.shake = 0;
     cam.radarAngle = spawn.angle;
 
+    dom.paceNote.classList.remove('visible', 'danger');
     updateHudStaticMode();
   }
 
   // ==========================================================================
-  // REFINED DRIVING & EASY-DRIFT PHYSICS (60Hz FIXED STEP)
+  // PARTICLES & SCORING HELPERS
   // ==========================================================================
   function addSkidSegment(x1, y1, x2, y2, alpha) {
     const seg = { x1, y1, x2, y2, alpha };
@@ -488,6 +579,27 @@
     }
   }
 
+  function spawnBackfire(fx, fy, rx, ry) {
+    audio.playBackfire();
+    const pipeX = car.x - fx * 22 + rx * 5.5;
+    const pipeY = car.y - fy * 22 + ry * 5.5;
+    for (let i = 0; i < 6; i++) {
+      const spread = (Math.random() - 0.5) * 0.45;
+      const ang = car.angle + Math.PI + spread;
+      const spd = 90 + Math.random() * 140;
+      flameParticles.push({
+        x: pipeX,
+        y: pipeY,
+        vx: car.vx * 0.5 + Math.cos(ang) * spd,
+        vy: car.vy * 0.5 + Math.sin(ang) * spd,
+        r: 3.5 + Math.random() * 3.5,
+        life: 0.08 + Math.random() * 0.09,
+        maxLife: 0.17,
+        blueCore: i < 2
+      });
+    }
+  }
+
   function stepParticles(dt) {
     for (let i = smokeParticles.length - 1; i >= 0; i--) {
       const p = smokeParticles[i];
@@ -510,22 +622,54 @@
         p.vy *= 0.94;
       }
     }
+    for (let i = flameParticles.length - 1; i >= 0; i--) {
+      const p = flameParticles[i];
+      p.life -= dt;
+      if (p.life <= 0) flameParticles.splice(i, 1);
+      else {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.r *= 0.92;
+      }
+    }
     for (let i = floatingPopups.length - 1; i >= 0; i--) {
       const p = floatingPopups[i];
       p.life -= dt;
       p.y -= 26 * dt;
       if (p.life <= 0) floatingPopups.splice(i, 1);
     }
+    if (isRain) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      for (const r of rainDrops) {
+        r.x -= r.spd * 0.24 * dt;
+        r.y += r.spd * dt;
+        if (r.y > h + 20) {
+          r.y = -20;
+          r.x = Math.random() * (w + 260);
+        }
+        if (r.x < -30) r.x += w + 260;
+      }
+    }
   }
 
+  // ==========================================================================
+  // PHYSICS ENGINE (60Hz FIXED STEP)
+  // ==========================================================================
   function stepPhysics(dt) {
     if (cam.shake > 0) cam.shake = Math.max(0, cam.shake - 34 * dt);
+    if (car.wallFlashTimer > 0) car.wallFlashTimer = Math.max(0, car.wallFlashTimer - dt);
+    if (car.wallTapCooldown > 0) car.wallTapCooldown = Math.max(0, car.wallTapCooldown - dt);
+    if (car.backfireCooldown > 0) car.backfireCooldown = Math.max(0, car.backfireCooldown - dt);
+    if (car.gutterPopupCooldown > 0) car.gutterPopupCooldown = Math.max(0, car.gutterPopupCooldown - dt);
 
     if (overlayOpen || runFinished || runCrashed) {
       stepParticles(dt);
-      audio.update(0.15, 0, 0, false);
+      audio.update(0.15, 0, 0, false, isRain);
       return;
     }
+
+    const spec = CAR_PRESETS[selectedCarKey];
 
     car.prevX = car.x;
     car.prevY = car.y;
@@ -541,12 +685,11 @@
       runStarted = true;
     }
 
-    // 1. Progressive, Lower-Sensitivity Steering Input
+    // 1. Progressive Steering Input
     const steerBuildRate = steerTarget !== 0 ? 5.2 : 8.2;
     car.steer += (steerTarget - car.steer) * Math.min(1, steerBuildRate * dt);
     const shapedSteer = Math.sign(car.steer) * Math.pow(Math.abs(car.steer), 1.25);
 
-    // Current velocity metrics before rotation
     const curFx = Math.cos(car.angle);
     const curFy = Math.sin(car.angle);
     const curRx = -curFy;
@@ -558,45 +701,39 @@
     const preSlip = prevSpeed > 25 ? Math.atan2(curVL, Math.abs(curVF) + 12) : 0;
     const absPreSlip = Math.abs(preSlip);
 
-    // 2. Angular Dynamics: Gentle Straight-Line Sensitivity + Snappy Handbrake Drift + Anti-Spinout
-    const maxSpeed = 750;
+    // 2. Angular Dynamics
+    const maxSpeed = spec.maxSpeed;
     const speedTurnFactor = Math.min(1, Math.abs(curVF) / 130);
     const revSign = curVF >= -10 ? 1 : -1;
 
-    // Lower base turn rate & high-speed damping when driving straight so micro-adjustments feel smooth
     const highSpeedCalm = 1.0 - Math.min(0.24, (prevSpeed / maxSpeed) * 0.24) * (1 - Math.min(1, absPreSlip * 2));
-    let turnRate = 1.98 * highSpeedCalm;
+    let turnRate = spec.turnRate * highSpeedCalm;
 
-    if (brakeInput > 0 && curVF > 90) turnRate *= 1.14; // Front bite on brake turn-in
-    if (handbrake && curVF > 70) turnRate *= 1.75;      // Strong yaw initiation on handbrake
+    if (brakeInput > 0 && curVF > 90) turnRate *= 1.14;
+    if (handbrake && curVF > 70) turnRate *= 1.75;
+    if (car.inGutter) turnRate *= 1.16; // Gutter hook pulls nose cleanly around apex
 
-    // Detect steering into the slide vs counter-steering out of the slide
-    // Note: turning left (shapedSteer < 0) kicks rear right (curVL > 0, preSlip > 0)
     const isSteeringIntoSlide = (shapedSteer * preSlip < -0.02) && absPreSlip > 0.14;
     const isCounterSteering = (shapedSteer * preSlip > 0.02) && absPreSlip > 0.14;
 
     let steerYawCmd = shapedSteer * turnRate * speedTurnFactor * revSign;
 
     if (isSteeringIntoSlide) {
-      // Allow much deeper angles (~65 deg) while holding handbrake, ~50 deg otherwise
       const maxHoldAngle = handbrake ? 1.18 : 0.92;
       const minFloor = handbrake ? 0.22 : 0.12;
       const angleHoldCap = Math.max(minFloor, 1.0 - Math.pow(absPreSlip / maxHoldAngle, 1.8));
       steerYawCmd *= angleHoldCap;
     } else if (isCounterSteering) {
-      // Smooth, predictable counter-steer authority without violent whiplash
       steerYawCmd *= 0.92;
     }
 
-    // Handbrake tail-whip & power-over initiation
     let driftKick = 0;
     if (handbrake && Math.abs(shapedSteer) > 0.1 && prevSpeed > 90) {
-      driftKick = shapedSteer * 1.85 * Math.max(0.25, 1 - absPreSlip / 1.12);
+      driftKick = shapedSteer * spec.driftKick * Math.max(0.25, 1 - absPreSlip / 1.12);
     } else if (Math.abs(car.steer) > 0.58 && curVF > 210 && absPreSlip < 0.48) {
-      driftKick = shapedSteer * 0.36; // Effortless no-handbrake entry into sweepers!
+      driftKick = shapedSteer * (spec.driftKick * 0.195);
     }
 
-    // Self-aligning caster assist (heavily reduced during handbrake so it doesn't fight initiation)
     let casterAssist = 0;
     if (absPreSlip > 0.12 && prevSpeed > 80) {
       const overRotated = absPreSlip > (handbrake ? 1.05 : 0.82);
@@ -607,11 +744,11 @@
     }
 
     const targetAngVel = steerYawCmd + driftKick + casterAssist;
-    const angResponse = handbrake ? 13.5 : 8.0; // Faster snap into drift angle on handbrake
+    const angResponse = handbrake ? 13.5 : 8.0;
     car.angVel += (targetAngVel - car.angVel) * Math.min(1, angResponse * dt);
     car.angle += car.angVel * dt;
 
-    // 3. Single-Pass Velocity Decomposition in New Heading Frame (Fixes sticky double-friction!)
+    // 3. Velocity Decomposition
     const nfx = Math.cos(car.angle);
     const nfy = Math.sin(car.angle);
     const nrx = -nfy;
@@ -620,16 +757,16 @@
     let vForward = car.vx * nfx + car.vy * nfy;
     let vLat = car.vx * nrx + car.vy * nry;
 
-    // 4. Longitudinal Acceleration, Drift Power Sustain & Braking
+    // 4. Longitudinal Acceleration & Braking
     let accelF = 0;
     car.braking = false;
     car.handbraking = handbrake;
 
     if (throttleInput > 0) {
       const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.56;
-      // Slight RWD thrust boost while angled in a drift so slides carry speed smoothly through corners!
       const driftThrustBoost = absPreSlip > 0.16 ? 1.15 : 1.0;
-      accelF += 590 * powerCurve * driftThrustBoost;
+      const gutterBoost = car.inGutter ? 1.08 : 1.0;
+      accelF += spec.accel * powerCurve * driftThrustBoost * gutterBoost;
     }
     if (brakeInput > 0) {
       if (vForward > 18) {
@@ -644,28 +781,34 @@
       car.braking = true;
     }
 
-    const drag = vForward * 0.32 + vForward * Math.abs(vForward) * 0.00037;
-    vForward = Math.max(-210, Math.min(800, vForward + (accelF - drag) * dt));
+    // Brake Rotor Heat Glow
+    const targetRotor = (car.braking && Math.abs(vForward) > 130) ? Math.min(1, Math.abs(vForward) / 480) : 0;
+    car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 8.0 : 3.2) * dt);
 
-    // 5. Smooth, Forgiving Lateral Tire Grip
+    const drag = vForward * 0.32 + vForward * Math.abs(vForward) * 0.00037;
+    vForward = Math.max(-210, Math.min(maxSpeed + 50, vForward + (accelF - drag) * dt));
+
+    // 5. Lateral Tire Grip (Chassis + Rain + Gutter Hook)
     const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
     const absSlip = Math.abs(slipNow);
     const hardCornering = Math.abs(car.steer) > 0.55 && vForward > 200;
 
-    let latGrip = 780; // Clean, planted straight-line grip
+    let latGrip = spec.latGrip;
     if (handbrake) {
-      latGrip = 245; // Loose enough to slide wide, enough front bite to actually turn
+      latGrip = spec.hbGrip;
     } else if (absSlip > 0.11 || hardCornering) {
       const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
-      latGrip = 760 - slideBlend * 355; // Settles around ~405 px/s^2 for wide, buttery drifts
-      if (throttleInput > 0) latGrip -= 35; // Gas keeps the rear stepping out smoothly
+      latGrip = (spec.latGrip - 20) - slideBlend * spec.slideGripDrop;
+      if (throttleInput > 0) latGrip -= 35;
     }
+
+    if (isRain) latGrip *= 0.78;
+    if (car.inGutter) latGrip *= 1.42; // Gutter hook locks inside wheels on rails!
 
     const maxLatStep = latGrip * dt;
     vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
     vLat *= (1 - 0.32 * dt);
 
-    // Recompose world velocity & integrate position
     car.vx = vForward * nfx + vLat * nrx;
     car.vy = vForward * nfy + vLat * nry;
     car.x += car.vx * dt;
@@ -676,17 +819,17 @@
     car.speed = Math.hypot(car.vx, car.vy);
     car.slipAngle = car.speed > 25 ? Math.atan2(car.vLat, Math.abs(car.vForward) + 12) : 0;
 
-    // 2.5D Suspension Body Roll
     const targetRoll = Math.max(-1, Math.min(1, (car.vLat * 0.0032) - (car.angVel * 0.16)));
     car.bodyRoll += (targetRoll - car.bodyRoll) * Math.min(1, 9.5 * dt);
 
-    // 5-Speed Gearbox & RPM
+    // 5-Speed Gearbox, RPM & Exhaust Backfire
     const absSpd = Math.abs(car.vForward);
+    const scaleTop = maxSpeed / 750;
     if (car.vForward < -15) {
       car.gear = 'R';
       car.rpmNorm = Math.min(0.92, 0.25 + (absSpd / 200) * 0.7);
     } else {
-      const tops = [165, 300, 445, 590, 760];
+      const tops = [165, 300, 445, 590, 760].map(v => v * scaleTop);
       let g = 1;
       for (let i = 0; i < tops.length; i++) {
         if (absSpd > tops[i] * 0.90 && i < 4) g = i + 2;
@@ -698,7 +841,16 @@
       car.rpmNorm = Math.max(0.18, Math.min(0.99, rpm));
     }
 
-    // Spline Projection & Guardrail OBB Collision
+    const liftedAtHighRpm = car.prevThrottle > 0 && throttleInput === 0 && car.rpmNorm > 0.70;
+    const shiftedGear = typeof car.gear === 'number' && typeof car.prevGear === 'number' && car.gear !== car.prevGear && car.speed > 175;
+    if ((liftedAtHighRpm || shiftedGear) && car.backfireCooldown <= 0) {
+      spawnBackfire(nfx, nfy, nrx, nry);
+      car.backfireCooldown = 0.34;
+    }
+    car.prevGear = car.gear;
+    car.prevThrottle = throttleInput;
+
+    // Spline Projection, Gutter Hook & Guardrail OBB Collision
     if (car.wallCooldown > 0) car.wallCooldown -= dt;
     const proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
     car.nearestArrayIdx = proj.arrayIdx;
@@ -710,6 +862,29 @@
       car.x = nStart.x;
       car.y = nStart.y;
       car.vx = car.vy = 0;
+    }
+
+    // Gutter Hook Detection (inside apex trough of sharp bends & hairpins)
+    const wasInGutter = car.inGutter;
+    if (Math.abs(proj.kappa) > GUTTER_KAPPA_MIN && car.speed > 130) {
+      const innerSide = proj.kappa > 0 ? 1 : -1;
+      const innerDistFromCenter = proj.latOffset * innerSide;
+      car.inGutter = (innerDistFromCenter > proj.halfWidth - 26 && innerDistFromCenter < proj.halfWidth - 1);
+    } else {
+      car.inGutter = false;
+    }
+
+    if (car.inGutter && !wasInGutter) {
+      audio.playGutterClunk();
+      cam.shake = Math.max(cam.shake, 3.2);
+      if (car.gutterPopupCooldown <= 0) {
+        addPopup(car.x, car.y - 30, 'GUTTER HOOK!', '#00f0ff');
+        car.gutterPopupCooldown = 1.6;
+      }
+      if (runStarted) {
+        scoreState.activeRaw += 120;
+        scoreState.comboTimer = scoreState.maxComboTime;
+      }
     }
 
     const relAng = car.angle - proj.trackAngle;
@@ -760,7 +935,7 @@
       }
     }
 
-    // Easier Drift Thresholds for Skid Marks, Tire Smoke & Combo Scoring
+    // Drift Detection, Skid Marks & Tire Smoke / Rain Spray
     const absSlipNow = Math.abs(car.slipAngle);
     const driftingNow = (car.speed > 115 && absSlipNow > 0.15) || (handbrake && car.speed > 100 && absSlipNow > 0.09);
     car.isDrifting = driftingNow;
@@ -771,7 +946,7 @@
     const rry = car.y - nfy * 16 + nry * 8.5;
 
     if (driftingNow && car.prevRearL) {
-      const alpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0));
+      const alpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0)) * (isRain ? 0.55 : 1.0);
       addSkidSegment(car.prevRearL.x, car.prevRearL.y, rlx, rly, alpha);
       addSkidSegment(car.prevRearR.x, car.prevRearR.y, rrx, rry, alpha);
 
@@ -786,7 +961,8 @@
             grow: 18 + absSlipNow * 18,
             alpha: Math.min(0.42, 0.16 + absSlipNow * 0.28),
             life: 0.46 + Math.random() * 0.22,
-            maxLife: 0.68
+            maxLife: 0.68,
+            wet: isRain
           });
         }
       }
@@ -794,12 +970,23 @@
     car.prevRearL = { x: rlx, y: rly };
     car.prevRearR = { x: rrx, y: rry };
 
-    // Drift Scoring & Combo Multiplier
+    // Drift Scoring, Wall-Tap Callouts & Combo Multiplier
     if (runStarted) {
       if (driftingNow && car.vForward > 60) {
         const wallClearance = proj.halfWidth - (Math.abs(proj.latOffset) + latExtent);
-        const proxBonus = wallClearance < 26 ? 1.35 : 1.0;
-        scoreState.activeRaw += (absSlipNow * 310 + (car.speed / 700) * 220) * proxBonus * dt;
+        const proxBonus = wallClearance < 24 ? 1.35 : 1.0;
+
+        if (wallClearance < 22) {
+          car.wallFlashTimer = 0.28;
+          if (car.wallTapCooldown <= 0) {
+            const label = wallClearance < 10 ? 'WALL TAP! 1.35x' : 'CLOSE CALL! 1.35x';
+            addPopup(car.x, car.y - 36, label, '#ffe066');
+            car.wallTapCooldown = 1.35;
+          }
+        }
+
+        const gutterBonus = car.inGutter ? 1.25 : 1.0;
+        scoreState.activeRaw += (absSlipNow * 310 + (car.speed / 700) * 220) * proxBonus * gutterBonus * dt;
         scoreState.comboTimer = scoreState.maxComboTime;
 
         let newMult = 1;
@@ -818,7 +1005,7 @@
         if (scoreState.comboTimer <= 0) bankActiveDrift();
       }
 
-      // Tick Progression & Ghost Recording
+      // Tick Progression & Ghost Recording (includes s for live delta timer)
       tickCount++;
       runTime = tickCount * FIXED_DT;
       scoreState.distanceMeters = Math.max(scoreState.distanceMeters, Math.floor((car.s - scoreState.startS) / 14));
@@ -829,7 +1016,8 @@
             Math.round(car.x * 10) / 10,
             Math.round(car.y * 10) / 10,
             Math.round(car.angle * 1000) / 1000,
-            car.isDrifting ? 1 : 0
+            car.isDrifting ? 1 : 0,
+            Math.round(car.s)
           ]);
         }
         if (car.s >= fixedTrack.finishS && car.prevS < fixedTrack.finishS) {
@@ -853,7 +1041,7 @@
       }
     }
 
-    // Upward Look-Ahead Camera (keeps car in lower-middle so upcoming turns above are clearly visible)
+    // Look-Ahead Camera
     const targetCamX = car.x + car.vx * 0.33 + Math.cos(car.angle) * 80;
     const targetCamY = car.y + car.vy * 0.33 + Math.sin(car.angle) * 80;
     cam.x += (targetCamX - cam.x) * Math.min(1, 7.2 * dt);
@@ -864,9 +1052,66 @@
     cam.radarAngle = lerpAngle(cam.radarAngle, proj.trackAngle, Math.min(1, 5.5 * dt));
 
     const screech = driftingNow ? Math.min(1, (absSlipNow - 0.10) * 1.4 + (handbrake ? 0.32 : 0)) : 0;
-    audio.update(car.rpmNorm, throttleInput, screech, true);
+    audio.update(car.rpmNorm, throttleInput, screech, true, isRain);
 
     stepParticles(dt);
+  }
+
+  // ==========================================================================
+  // PACE-NOTE LOOKAHEAD DETECTOR
+  // ==========================================================================
+  function updatePaceNotes() {
+    if (overlayOpen || runFinished || runCrashed || !runStarted) {
+      dom.paceNote.classList.remove('visible', 'danger');
+      return;
+    }
+
+    const nodes = activeNodes;
+    const startIdx = Math.min(nodes.length - 1, car.nearestArrayIdx + 10);
+    const lookCount = Math.round(28 + (car.speed / 750) * 26);
+    const endIdx = Math.min(nodes.length - 1, startIdx + lookCount);
+
+    let maxPosK = 0;
+    let maxNegK = 0;
+    let firstDir = 0;
+
+    for (let i = startIdx; i <= endIdx; i++) {
+      const k = nodes[i].kappa;
+      if (k > maxPosK) maxPosK = k;
+      if (-k > maxNegK) maxNegK = -k;
+      if (firstDir === 0 && Math.abs(k) > 0.0020) firstDir = Math.sign(k);
+    }
+
+    const peak = Math.max(maxPosK, maxNegK);
+    if (peak < 0.0022) {
+      dom.paceNote.classList.remove('visible', 'danger');
+      return;
+    }
+
+    let arrow = '';
+    let text = '';
+    let danger = false;
+
+    if (peak > 0.0037) {
+      const isRight = (maxPosK >= maxNegK);
+      arrow = isRight ? '»' : '«';
+      text = isRight ? 'HAIRPIN RIGHT' : 'HAIRPIN LEFT';
+      danger = true;
+    } else if (maxPosK > 0.0020 && maxNegK > 0.0020) {
+      arrow = firstDir > 0 ? '↱↰' : '↰↱';
+      text = 'CHICANE S-BEND';
+      danger = false;
+    } else {
+      const isRight = (maxPosK >= maxNegK);
+      arrow = isRight ? '›' : '‹';
+      text = isRight ? 'SHARP RIGHT' : 'SHARP LEFT';
+      danger = false;
+    }
+
+    dom.pnArrow.textContent = arrow;
+    dom.pnText.textContent = text;
+    dom.paceNote.classList.add('visible');
+    dom.paceNote.classList.toggle('danger', danger);
   }
 
   // ==========================================================================
@@ -901,7 +1146,7 @@
     ctx.restore();
   }
 
-  function drawCarSprite(x, y, angle, roll, braking, isGhost) {
+  function drawCarSprite(x, y, angle, roll, braking, isGhost, rotorGlow = 0) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
@@ -919,18 +1164,20 @@
       return;
     }
 
-    // Headlight Dual Cone Beams
+    const spec = CAR_PRESETS[selectedCarKey];
+
+    // Headlight Dual Cone Beams (brighter wet reflection in rain)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const beamGrad = ctx.createLinearGradient(18, 0, 250, 0);
-    beamGrad.addColorStop(0, 'rgba(255, 244, 210, 0.30)');
+    const beamGrad = ctx.createLinearGradient(18, 0, 260, 0);
+    beamGrad.addColorStop(0, isRain ? 'rgba(220, 244, 255, 0.36)' : 'rgba(255, 244, 210, 0.30)');
     beamGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
     ctx.fillStyle = beamGrad;
     for (const yOff of [-7, 7]) {
       ctx.beginPath();
       ctx.moveTo(20, yOff);
-      ctx.lineTo(250, yOff - 44);
-      ctx.lineTo(250, yOff + 44);
+      ctx.lineTo(260, yOff - 46);
+      ctx.lineTo(260, yOff + 46);
       ctx.closePath();
       ctx.fill();
     }
@@ -942,36 +1189,62 @@
     ctx.roundRect(-24, -13 + roll * 2, 47, 26, 5);
     ctx.fill();
 
-    // 80s Panda Trueno AE86 Homage Chassis
-    ctx.fillStyle = '#151820';
+    // Brake Rotor Heat Glow (peeking inside wheel wells when braking at speed)
+    if (rotorGlow > 0.06) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 72, 24, ${rotorGlow * 0.75})`;
+      for (const [wx, wy] of [[12, -11.5], [12, 11.5], [-13, -11.5], [-13, 11.5]]) {
+        ctx.beginPath();
+        ctx.arc(wx, wy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Chassis Base
+    ctx.fillStyle = spec.trimColor;
     ctx.beginPath();
     ctx.roundRect(-22, -11, 44, 22, 3.5);
     ctx.fill();
 
-    ctx.fillStyle = '#eef2f9';
+    ctx.fillStyle = spec.bodyColor;
     ctx.fillRect(-18, -10.2, 36, 20.4);
 
-    ctx.fillStyle = '#181c24';
-    ctx.fillRect(-18, -10.6, 36, 1.8);
-    ctx.fillRect(-18, 8.8, 36, 1.8);
+    // Side Trim / Panda Stripe
+    if (spec.stripe) {
+      ctx.fillStyle = spec.trimColor;
+      ctx.fillRect(-18, -10.6, 36, 1.8);
+      ctx.fillRect(-18, 8.8, 36, 1.8);
+    }
 
+    // Headlights
     ctx.fillStyle = '#fff5cc';
     ctx.fillRect(18, -9.2, 3.5, 4.5);
     ctx.fillRect(18, 4.7, 3.5, 4.5);
 
+    // Cabin & Roof with 2.5D Body Roll
     const rShift = roll * 2.3;
     ctx.fillStyle = '#0d1320';
     ctx.beginPath();
     ctx.roundRect(-14, -8.4 + rShift * 0.6, 24, 16.8, 2);
     ctx.fill();
 
-    ctx.fillStyle = '#dfe6f2';
+    ctx.fillStyle = spec.roofColor;
     ctx.fillRect(-10, -6.8 + rShift, 13, 13.6);
 
+    // Hood lines
     ctx.strokeStyle = 'rgba(20, 26, 38, 0.35)';
     ctx.lineWidth = 1;
     ctx.strokeRect(10, -7.2, 8, 14.4);
 
+    // Rear GT Wing for RX-7 & GT-R
+    if (spec.wing) {
+      ctx.fillStyle = spec.trimColor;
+      ctx.fillRect(-21.5, -10.4, 3.5, 20.8);
+    }
+
+    // Taillights
     ctx.fillStyle = braking ? '#ff1e42' : '#8f1628';
     ctx.fillRect(-22.2, -9.5, 2.5, 5.5);
     ctx.fillRect(-22.2, 4.0, 2.5, 5.5);
@@ -996,7 +1269,7 @@
     const w = window.innerWidth;
     const h = window.innerHeight;
 
-    ctx.fillStyle = '#060911';
+    ctx.fillStyle = isRain ? '#04070e' : '#060911';
     ctx.fillRect(0, 0, w, h);
 
     const interpX = car.prevX + (car.x - car.prevX) * alpha;
@@ -1029,10 +1302,10 @@
         ctx.lineTo(n.x + n.nx * (n.halfWidth + 24), n.y + n.ny * (n.halfWidth + 24));
       }
       ctx.closePath();
-      ctx.fillStyle = '#0c131d';
+      ctx.fillStyle = isRain ? '#080e17' : '#0c131d';
       ctx.fill();
 
-      // 2. Dark Slate Asphalt Surface
+      // 2. Dark Slate Asphalt Surface (darker & sleeker in rain)
       ctx.beginPath();
       for (let i = iStart; i <= iEnd; i++) {
         const n = nodes[i];
@@ -1045,11 +1318,11 @@
         ctx.lineTo(n.x + n.nx * n.halfWidth, n.y + n.ny * n.halfWidth);
       }
       ctx.closePath();
-      ctx.fillStyle = '#1d222c';
+      ctx.fillStyle = isRain ? '#131924' : '#1d222c';
       ctx.fill();
 
       // 3. Dashed Amber Touge Centerline
-      ctx.strokeStyle = 'rgba(225, 158, 42, 0.52)';
+      ctx.strokeStyle = isRain ? 'rgba(225, 165, 52, 0.42)' : 'rgba(225, 158, 42, 0.52)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       for (let i = iStart; i < iEnd; i++) {
@@ -1060,13 +1333,33 @@
       }
       ctx.stroke();
 
-      // 4. Red & White Apex Rumble Curbs
-      ctx.lineWidth = 7;
+      // 4. Red & White Apex Rumble Curbs + Inner Drainage Gutter on Sharp Bends
       for (let i = iStart; i < iEnd; i++) {
         const n0 = nodes[i];
         const n1 = nodes[i + 1];
-        if (Math.abs(n0.kappa) > 0.0015) {
+        const absK = Math.abs(n0.kappa);
+        if (absK > 0.0015) {
           const innerSide = n0.kappa > 0 ? 1 : -1;
+
+          // Inner Drainage Gutter (Fujiwara Hook Zone)
+          if (absK > GUTTER_KAPPA_MIN) {
+            ctx.lineWidth = 14;
+            ctx.strokeStyle = '#090d14';
+            ctx.beginPath();
+            ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 11), n0.y + n0.ny * innerSide * (n0.halfWidth - 11));
+            ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 11), n1.y + n1.ny * innerSide * (n1.halfWidth - 11));
+            ctx.stroke();
+
+            // Subtle cyan/steel gutter lip highlight
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = (n0.id % 2 === 0) ? 'rgba(0, 240, 255, 0.36)' : 'rgba(130, 155, 185, 0.25)';
+            ctx.beginPath();
+            ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 18), n0.y + n0.ny * innerSide * (n0.halfWidth - 18));
+            ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 18), n1.y + n1.ny * innerSide * (n1.halfWidth - 18));
+            ctx.stroke();
+          }
+
+          ctx.lineWidth = 7;
           ctx.strokeStyle = (n0.id % 2 === 0) ? '#e03838' : '#e8eef7';
           ctx.beginPath();
           ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 4), n0.y + n0.ny * innerSide * (n0.halfWidth - 4));
@@ -1085,14 +1378,21 @@
         }
       }
 
-      // 6. Persistent Tire Skid Marks
+      // 6. Persistent Tire Skid Marks (Smooth Ring-Buffer Fade)
       ctx.strokeStyle = '#090b10';
       ctx.lineWidth = 4.2;
       ctx.lineCap = 'round';
-      for (let i = 0; i < skidMarks.length; i++) {
+      const skidCount = skidMarks.length;
+      const isRingFull = skidCount === MAX_SKIDS;
+      for (let i = 0; i < skidCount; i++) {
         const s = skidMarks[i];
         if (Math.abs(s.x1 - cam.x) > 1300 || Math.abs(s.y1 - cam.y) > 1000) continue;
-        ctx.globalAlpha = s.alpha;
+        let fade = 1;
+        if (isRingFull) {
+          const ageNorm = ((i - skidWriteIdx + MAX_SKIDS) % MAX_SKIDS) / MAX_SKIDS;
+          fade = Math.min(1, ageNorm * 4.0);
+        }
+        ctx.globalAlpha = s.alpha * fade;
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
         ctx.lineTo(s.x2, s.y2);
@@ -1173,19 +1473,35 @@
       drawCarSprite(gx, gy, ga, 0, false, true);
     }
 
-    // 10. Expanding Tire Smoke
+    // 10. Expanding Tire Smoke / Rain Spray
     for (const p of smokeParticles) {
       const t = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = `rgba(215, 226, 240, ${p.alpha * t})`;
+      ctx.fillStyle = p.wet
+        ? `rgba(170, 210, 245, ${p.alpha * t * 0.85})`
+        : `rgba(215, 226, 240, ${p.alpha * t})`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 11. Player Car
-    drawCarSprite(interpX, interpY, interpAngle, car.bodyRoll, car.braking, false);
+    // 11. Exhaust Backfire Flames
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of flameParticles) {
+      const t = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.blueCore
+        ? `rgba(120, 220, 255, ${t * 0.9})`
+        : `rgba(255, 130, 30, ${t * 0.9})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
-    // 12. Guardrail Sparks
+    // 12. Player Car
+    drawCarSprite(interpX, interpY, interpAngle, car.bodyRoll, car.braking, false, car.rotorGlow);
+
+    // 13. Guardrail Sparks
     ctx.lineWidth = 2;
     for (const p of sparkParticles) {
       const t = Math.max(0, p.life / p.maxLife);
@@ -1196,7 +1512,7 @@
       ctx.stroke();
     }
 
-    // 13. Sodium-Vapor Streetlamp Pools
+    // 14. Sodium-Vapor Streetlamp Pools (plus wet asphalt sheen in Rain)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = iStart; i <= iEnd; i++) {
@@ -1208,13 +1524,14 @@
       const poolX = n.x + n.nx * side * (n.halfWidth * 0.25);
       const poolY = n.y + n.ny * side * (n.halfWidth * 0.25);
 
-      const grad = ctx.createRadialGradient(poolX, poolY, 8, poolX, poolY, 175);
-      grad.addColorStop(0, 'rgba(255, 166, 52, 0.24)');
-      grad.addColorStop(0.55, 'rgba(255, 140, 32, 0.08)');
+      const radius = isRain ? 205 : 175;
+      const grad = ctx.createRadialGradient(poolX, poolY, 8, poolX, poolY, radius);
+      grad.addColorStop(0, isRain ? 'rgba(255, 180, 80, 0.30)' : 'rgba(255, 166, 52, 0.24)');
+      grad.addColorStop(0.55, isRain ? 'rgba(130, 190, 255, 0.11)' : 'rgba(255, 140, 32, 0.08)');
       grad.addColorStop(1, 'rgba(255, 130, 20, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(poolX, poolY, 175, 0, Math.PI * 2);
+      ctx.arc(poolX, poolY, radius, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#ffd28a';
@@ -1224,7 +1541,7 @@
     }
     ctx.restore();
 
-    // 14. Floating Callouts
+    // 15. Floating Callouts
     ctx.font = 'italic 900 15px "Courier New", monospace';
     ctx.textAlign = 'center';
     for (const p of floatingPopups) {
@@ -1235,7 +1552,21 @@
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // 15. Subtle Initial-D Peripheral Speed Lines
+    // 16. Midnight Rain Viewport Overlay
+    if (isRain) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(185, 220, 255, 0.24)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (const r of rainDrops) {
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x - r.len * 0.24, r.y + r.len);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 17. Subtle Initial-D Peripheral Speed Lines
     if (car.speed > 550 || (car.isDrifting && scoreState.multiplier >= 3)) {
       const intensity = Math.min(0.26, ((car.speed - 510) / 300) * 0.2 + (scoreState.multiplier >= 3 ? 0.1 : 0));
       if (intensity > 0.02) {
@@ -1333,21 +1664,41 @@
     if (gameMode === MODE_TA) {
       dom.valPrimary.textContent = formatTime(runTime);
       dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
+
+      // Live Ghost Split Delta
+      if (records.taGhost && records.taGhost.length > 0 && runStarted) {
+        const gf = records.taGhost[Math.min(records.taGhost.length - 1, tickCount)];
+        if (gf.length >= 5) {
+          dom.deltaRow.style.display = 'flex';
+          const rawDelta = (gf[4] - car.s) / Math.max(260, car.speed);
+          scoreState.smoothedDelta += (rawDelta - scoreState.smoothedDelta) * 0.14;
+          const d = scoreState.smoothedDelta;
+          const sign = d <= 0 ? '-' : '+';
+          dom.valDelta.textContent = `${sign}${Math.abs(d).toFixed(2)}s`;
+          dom.valDelta.className = d <= 0 ? 'stat-val ahead' : 'stat-val behind';
+        } else {
+          dom.deltaRow.style.display = 'none';
+        }
+      } else {
+        dom.deltaRow.style.display = 'none';
+      }
     } else {
       const cleared = Math.max(0, scoreState.sectorsCleared - 1);
       dom.valPrimary.textContent = `${cleared} (${(scoreState.distanceMeters / 1000).toFixed(1)}KM)`;
       dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
+      dom.deltaRow.style.display = 'none';
     }
 
     const hasActiveCombo = scoreState.activeRaw >= 10 && scoreState.comboTimer > 0;
     dom.driftPanel.classList.toggle('inactive', !hasActiveCombo);
     dom.driftPanel.classList.toggle('active-pulse', car.isDrifting && hasActiveCombo);
+    dom.driftPanel.classList.toggle('wall-flash', car.wallFlashTimer > 0);
 
     const displayLive = Math.round(scoreState.activeRaw * scoreState.multiplier);
     dom.activeDriftVal.textContent = `+${displayLive.toLocaleString()}`;
     dom.multVal.textContent = `${scoreState.multiplier}x`;
     dom.multVal.classList.toggle('maxed', scoreState.multiplier >= 5);
-    dom.driftStatusLbl.textContent = car.isDrifting ? 'DRIFTING!' : 'CHAIN WINDOW';
+    dom.driftStatusLbl.textContent = car.inGutter ? 'GUTTER HOOK!' : (car.isDrifting ? 'DRIFTING!' : 'CHAIN WINDOW');
 
     let multPct = 100;
     if (scoreState.multiplier < 5) {
@@ -1371,6 +1722,8 @@
         rpmLeds[i].className = 'rpm-led';
       }
     }
+
+    updatePaceNotes();
   }
 
   // ==========================================================================
@@ -1425,6 +1778,36 @@
     if (gameMode !== MODE_UNLIM) setMode(MODE_UNLIM, false);
   });
 
+  dom.carGrid.querySelectorAll('.setup-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.init();
+      selectedCarKey = btn.dataset.car;
+      dom.carGrid.querySelectorAll('.setup-pill').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      updateHudStaticMode();
+    });
+  });
+
+  dom.btnWeatherDry.addEventListener('click', () => {
+    audio.init();
+    isRain = false;
+    refreshWeatherUI();
+  });
+
+  dom.btnWeatherRain.addEventListener('click', () => {
+    audio.init();
+    isRain = true;
+    refreshWeatherUI();
+  });
+
+  dom.btnWeatherHud.addEventListener('click', () => {
+    audio.init();
+    isRain = !isRain;
+    refreshWeatherUI();
+    dom.btnWeatherHud.blur();
+    showBannerToast('SURFACE CONDITIONS', isRain ? 'MIDNIGHT RAIN // SLICK' : 'DRY ASPHALT // MAX GRIP', 1300);
+  });
+
   dom.btnStartRun.addEventListener('click', () => {
     audio.init();
     if (runFinished || runCrashed) {
@@ -1436,7 +1819,7 @@
     if (!runStarted) {
       showBannerToast(
         gameMode === MODE_TA ? 'MT. AKINA TIME-ATTACK' : 'UNLIMITED SUDDEN-DEATH',
-        'HOLD GAS TO LAUNCH',
+        `${CAR_PRESETS[selectedCarKey].name} // ${isRain ? 'RAIN' : 'DRY'}`,
         1700
       );
     }
