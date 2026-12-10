@@ -2082,26 +2082,33 @@ const tireSpan = spec.isBike ? 0 : 8.5;
   resetRun();
   refreshOverlayRecords();
 
+// Kill any previously running game loop before starting a new one
+  if (window.__tougeRafId) {
+    cancelAnimationFrame(window.__tougeRafId);
+  }
+
   let lastFrameTime = performance.now();
   let accumulator = 0;
 
   function frame(now) {
-    const elapsed = Math.min(0.1, (now - lastFrameTime) / 1000);
+    const elapsed = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
     accumulator += elapsed;
 
-    while (accumulator >= FIXED_DT) {
+    let subSteps = 0;
+    while (accumulator >= FIXED_DT && subSteps < 6) {
       stepPhysics(FIXED_DT);
       accumulator -= FIXED_DT;
+      subSteps++;
     }
 
-    const alpha = accumulator / FIXED_DT;
+    const alpha = Math.min(1, accumulator / FIXED_DT);
     renderWorld(alpha);
     renderMinimap();
     updateHudTelemetry();
 
-    requestAnimationFrame(frame);
+    window.__tougeRafId = requestAnimationFrame(frame);
   }
 
-  requestAnimationFrame(frame);
+  window.__tougeRafId = requestAnimationFrame(frame);
 })();
