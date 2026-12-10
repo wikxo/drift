@@ -661,56 +661,6 @@
       if (throttleInput > 0) latGrip -= 35; // Gas keeps the rear stepping out smoothly
     }
 
-    // 3. Single-Pass Velocity Decomposition in New Heading Frame (Fixes sticky double-friction!)
-    const nfx = Math.cos(car.angle);
-    const nfy = Math.sin(car.angle);
-    const nrx = -nfy;
-    const nry = nfx;
-
-    let vForward = car.vx * nfx + car.vy * nfy;
-    let vLat = car.vx * nrx + car.vy * nry;
-
-    // 4. Longitudinal Acceleration, Drift Power Sustain & Braking
-    let accelF = 0;
-    car.braking = false;
-    car.handbraking = handbrake;
-
-    if (throttleInput > 0) {
-      const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.56;
-      // Slight RWD thrust boost while angled in a drift so slides carry speed smoothly through corners!
-      const driftThrustBoost = absPreSlip > 0.16 ? 1.15 : 1.0;
-      accelF += 590 * powerCurve * driftThrustBoost;
-    }
-    if (brakeInput > 0) {
-      if (vForward > 18) {
-        accelF -= 720;
-        car.braking = true;
-      } else {
-        accelF -= 280;
-      }
-    }
-    if (handbrake) {
-      accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.5, 165);
-      car.braking = true;
-    }
-
-    const drag = vForward * 0.32 + vForward * Math.abs(vForward) * 0.00037;
-    vForward = Math.max(-210, Math.min(800, vForward + (accelF - drag) * dt));
-
-    // 5. Smooth, Forgiving Lateral Tire Grip
-    const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
-    const absSlip = Math.abs(slipNow);
-    const hardCornering = Math.abs(car.steer) > 0.55 && vForward > 200;
-
-    let latGrip = 780; // Clean, planted straight-line grip
-    if (handbrake) {
-      latGrip = 185; // Effortless deep slide entry
-    } else if (absSlip > 0.11 || hardCornering) {
-      const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
-      latGrip = 760 - slideBlend * 355; // Settles around ~405 px/s^2 for wide, buttery drifts
-      if (throttleInput > 0) latGrip -= 35; // Gas keeps the rear stepping out smoothly
-    }
-
     const maxLatStep = latGrip * dt;
     vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
     vLat *= (1 - 0.32 * dt);
