@@ -77,45 +77,13 @@ const {
     try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
   }
 
-  function getCourseStorageKeys(courseId, carKey = selectedCarKey) {
-    const lowCourse = courseId.toLowerCase();
-    const lowCar = carKey.toLowerCase();
-    return {
-      bestTime: `touge_ta_best_time_${lowCourse}_${lowCar}_v4`,
-      bestScore: `touge_ta_best_score_${lowCourse}_${lowCar}_v4`,
-      ghost: `touge_ta_ghost_${lowCourse}_${lowCar}_v4`
-    };
-  }
-```[cite: 4]
-
-### 2. Update `getActiveCourseRecord`
-Replace `getActiveCourseRecord` in `game.js` to cache records by both course and car:
-
-```js
-  const courseRecordsMap = {};
-  function getActiveCourseRecord(courseKey = selectedCourseKey, carKey = selectedCarKey) {
-    const mapKey = `${courseKey}_${carKey}`;
-    if (!courseRecordsMap[mapKey]) {
-      const sk = getCourseStorageKeys(courseKey, carKey);
-      courseRecordsMap[mapKey] = {
-        bestTime: loadStorage(sk.bestTime, null),
-        bestScore: loadStorage(sk.bestScore, 0),
-        ghost: loadStorage(sk.ghost, null)
+  function getCourseStorageKeys(courseId) {
+    if (courseId === 'AKINA') {
+      return {
+        bestTime: 'touge_ta_best_time_v2',
+        bestScore: 'touge_ta_best_score_v2',
+        ghost: 'touge_ta_ghost_v2'
       };
-    }
-    return courseRecordsMap[mapKey];
-  }
-```[cite: 4]
-
-### 3. Pass `selectedCarKey` When Saving a Run
-In `completeTimeAttackRun(exactTime)`, update the `sk` line so it saves to the active car's key:
-
-```js
-    const rec = getActiveCourseRecord(selectedCourseKey, selectedCarKey);
-    const sk = getCourseStorageKeys(selectedCourseKey, selectedCarKey);
-```[cite: 4]
-
-Because `renderWorld`, `renderMinimap`, `updateHudTelemetry`, and `selectCar` already read from `getActiveCourseRecord()`, switching cars will now automatically load that car's ghost, split delta, and best time for the selected track.[cite: 4]
     }
     const low = courseId.toLowerCase();
     return {
