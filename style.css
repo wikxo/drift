@@ -353,6 +353,12 @@ html, body {
   color: var(--cyan);
 }
 
+.hud-btn.f1-on {
+  background: rgba(255, 46, 85, 0.2);
+  border-color: var(--crimson);
+  color: #ff6b86;
+}
+
 .hud-btn:hover {
   background: var(--amber);
   color: #000;
@@ -361,6 +367,11 @@ html, body {
 .hud-btn.rain-on:hover {
   background: var(--cyan);
   color: #000;
+}
+
+.hud-btn.f1-on:hover {
+  background: var(--crimson);
+  color: #fff;
 }
 
 .speedo-card {
@@ -446,7 +457,7 @@ html, body {
   background: rgba(11, 16, 28, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-top: 4px solid var(--amber);
-  padding: 20px 26px;
+  padding: 18px 24px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.85);
 }
 
@@ -458,7 +469,7 @@ html, body {
 }
 
 .title-main {
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 900;
   font-style: italic;
   letter-spacing: 3px;
@@ -470,7 +481,7 @@ html, body {
 .title-desc {
   font-size: 12px;
   color: var(--text-dim);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   line-height: 1.45;
 }
 
@@ -478,7 +489,7 @@ html, body {
   background: rgba(255, 158, 44, 0.11);
   border-left: 3px solid var(--amber);
   padding: 9px 14px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   display: none;
 }
 
@@ -506,13 +517,13 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .mode-card {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 12px 15px;
+  padding: 11px 14px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -549,7 +560,7 @@ html, body {
   font-size: 16px;
   font-weight: 900;
   font-style: italic;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   color: #fff;
 }
 
@@ -563,27 +574,21 @@ html, body {
 .mc-record {
   font-size: 11px;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
-  padding-top: 7px;
+  padding-top: 6px;
   display: flex;
   justify-content: space-between;
 }
 
 /* GARAGE, WEATHER & PACE NOTES SETUP */
+.setup-block {
+  margin-bottom: 12px;
+}
+
 .setup-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-
-.setup-group.car-group {
-  flex: 2.3;
-  min-width: 280px;
-}
-
-.setup-group.small-group {
-  flex: 1;
-  min-width: 145px;
+  margin-bottom: 14px;
 }
 
 .setup-label {
@@ -601,14 +606,14 @@ html, body {
 
 .car-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
 }
 
 .two-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 7px;
+  gap: 8px;
 }
 
 .setup-pill {
@@ -616,7 +621,7 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-main);
   font-family: inherit;
-  padding: 7px 9px;
+  padding: 8px 10px;
   text-align: left;
   cursor: pointer;
   display: flex;
@@ -627,7 +632,7 @@ html, body {
 }
 
 .setup-pill strong {
-  font-size: 11px;
+  font-size: 12px;
   font-style: italic;
   letter-spacing: 0.4px;
   pointer-events: none;
@@ -641,7 +646,7 @@ html, body {
 
 .setup-pill:hover {
   background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 255, 255, 0.32);
 }
 
 .setup-pill.active {
@@ -652,6 +657,20 @@ html, body {
 
 .setup-pill.active strong {
   color: #ffe08a;
+}
+
+.setup-pill.f1-pill {
+  border-color: rgba(255, 46, 85, 0.35);
+}
+
+.setup-pill.f1-pill.active {
+  border-color: var(--crimson);
+  background: rgba(255, 46, 85, 0.22);
+  box-shadow: 0 0 16px rgba(255, 46, 85, 0.35);
+}
+
+.setup-pill.f1-pill.active strong {
+  color: #ff6b86;
 }
 
 .setup-pill.active-rain {
@@ -669,7 +688,7 @@ html, body {
   font-size: 10px;
   letter-spacing: 1px;
   color: var(--amber);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .modal-footer {
@@ -713,7 +732,8 @@ html, body {
 }
 
 @media (max-width: 760px) {
-  .mode-grid { grid-template-columns: 1fr; }
+  .mode-grid, .setup-row { grid-template-columns: 1fr; }
+  .car-grid { grid-template-columns: repeat(2, 1fr); }
   .drift-panel { display: none; }
   #paceNote { top: 88px; }
 }
