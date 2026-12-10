@@ -21,7 +21,7 @@ const {
   const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
   const GUTTER_KAPPA_MIN = 0.0024;
 
-  const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'F1'];
+  const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
   const CAR_PRESETS = {
     AE86: {
       short: 'AE86', name: 'AE86 TRUENO',
@@ -54,6 +54,15 @@ const {
       latGrip: 1950, slideGripDrop: 240, hbGrip: 520, driftKick: 1.35, downforce: 1650,
       gears: 8, audioPitch: 2.32, isF1: true, halfLen: 25.5, halfWid: 12.8,
       bodyColor: '#dc142c', roofColor: '#11151d', trimColor: '#11151d', stripe: false, wing: true
+    }
+    ZXRR: {
+      short: 'ZX-RR', name: 'KAWASAKI ZX-RR MOTOGP',
+      summary: 'SPD: 342 KM/H  |  LEAN: 62° CAMBER PHYSICS  |  KNEE-DOWN SPARKS  |  6-SPD',
+      maxSpeed: 1395, accel: 1460, brakePower: 1420, turnRate: 2.35, steerRate: 6.5,
+      latGrip: 1480, slideGripDrop: 210, hbGrip: 460, driftKick: 1.15, downforce: 420,
+      gears: 6, audioPitch: 1.92, isF1: false, isBike: true,
+      halfLen: 18.5, halfWid: 5.2, // Razor-thin 2-wheel hitbox!
+      bodyColor: '#39e75f', roofColor: '#12161f', trimColor: '#10141c', stripe: false, wing: false
     }
   };
 
@@ -153,6 +162,7 @@ const {
     btnTrackSPA: $('btnTrackSPA'), btnTrackSUZUKA: $('btnTrackSUZUKA'),
     btnCarAE86: $('btnCarAE86'), btnCarRX7: $('btnCarRX7'),
     btnCarGTR: $('btnCarGTR'), btnCarF1: $('btnCarF1'),
+    btnCarF1: $('btnCarF1'), btnCarZXRR: $('btnCarZXRR'),
     carSpecSummary: $('carSpecSummary'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
@@ -223,7 +233,7 @@ const {
   const car = {
     x: 0, y: 0, prevX: 0, prevY: 0, vx: 0, vy: 0,
     angle: PASS_AXIS, prevAngle: PASS_AXIS, angVel: 0, steer: 0,
-    bodyRoll: 0, prevBodyRoll: 0,
+    bodyRoll: 0, prevBodyRoll: 0, leanAngle: 0, prevLean: 0, wheelie: 0,
     vForward: 0, vLat: 0, speed: 0, slipAngle: 0,
     isDrifting: false, braking: false, handbraking: false,
     inGutter: false, rotorGlow: 0, rpmNorm: 0.2, gear: 1, prevGear: 1, prevThrottle: 0,
@@ -371,6 +381,7 @@ const {
 
   function refreshSetupUI() {
     const spec = CAR_PRESETS[selectedCarKey];
+    if (dom.btnCarZXRR) dom.btnCarZXRR.classList.toggle('active', selectedCarKey === 'ZXRR');
     if (dom.btnCarAE86) dom.btnCarAE86.classList.toggle('active', selectedCarKey === 'AE86');
     if (dom.btnCarRX7) dom.btnCarRX7.classList.toggle('active', selectedCarKey === 'RX7');
     if (dom.btnCarGTR) dom.btnCarGTR.classList.toggle('active', selectedCarKey === 'GTR');
@@ -386,13 +397,14 @@ const {
       dom.btnTrackHud.textContent = `MAP: ${activeCourse.name}`;
     }
 
-    if (dom.carSpecSummary) {
+if (dom.carSpecSummary) {
       dom.carSpecSummary.textContent = spec.summary;
-      dom.carSpecSummary.style.color = spec.isF1 ? '#ff6b86' : 'var(--amber)';
+      dom.carSpecSummary.style.color = spec.isF1 ? '#ff6b86' : (spec.isBike ? '#79ff97' : 'var(--amber)');
     }
     if (dom.btnCarHud) {
-      dom.btnCarHud.textContent = `CAR: ${spec.short}`;
-      dom.btnCarHud.classList.toggle('f1-on', spec.isF1);
+      dom.btnCarHud.textContent = `VEHICLE: ${spec.short}`;
+      dom.btnCarHud.classList.toggle('f1-on', !!spec.isF1);
+      dom.btnCarHud.classList.toggle('bike-on', !!spec.isBike);
     }
 
     if (dom.btnWeatherDry) dom.btnWeatherDry.classList.toggle('active', !isRain);
@@ -586,6 +598,7 @@ const {
     car.angle = car.prevAngle = spawn.angle;
     car.vx = car.vy = car.angVel = car.steer = 0;
     car.bodyRoll = car.prevBodyRoll = 0;
+    car.leanAngle = car.prevLean = car.wheelie = 0;
     car.vForward = car.vLat = car.speed = car.slipAngle = 0;
     car.isDrifting = car.braking = car.handbraking = car.inGutter = false;
     car.rotorGlow = 0; car.rpmNorm = 0.18;
