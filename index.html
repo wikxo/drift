@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MIDNIGHT TOUGE // 2D Arcade Mountain Pass Drifter</title>
+  <title>MIDNIGHT TOUGE // 2D Arcade Mountain Pass &amp; GP Drifter</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
   <div id="hud">
     <div class="hud-top">
       <div class="telemetry-card" id="telemetryCard">
-        <div class="mode-badge" id="hudModeName">TIME-ATTACK // AE86 TRUENO</div>
+        <div class="mode-badge" id="hudModeName">MT. AKINA // AE86 TRUENO</div>
         <div class="stat-row">
           <span class="stat-label" id="lblPrimary">RUN TIME</span>
           <span class="stat-val highlight" id="valPrimary">00:00.00</span>
@@ -48,7 +48,7 @@
 
       <div class="minimap-box">
         <div class="minimap-title">
-          <span id="minimapTitle">MT. AKINA PASS</span>
+          <span id="minimapTitle">MT. AKINA</span>
           <span id="minimapSub">GHOST</span>
         </div>
         <canvas id="minimapCanvas" width="164" height="164"></canvas>
@@ -73,6 +73,7 @@
         <span><span class="key-pill">R</span>RETRY</span>
         <span><span class="key-pill">M</span>MODE</span>
         <span><span class="key-pill">ESC</span>MENU</span>
+        <button type="button" class="hud-btn" id="btnTrackHud">MAP: MT. AKINA</button>
         <button type="button" class="hud-btn" id="btnCarHud">CAR: AE86</button>
         <button type="button" class="hud-btn" id="btnWeatherHud">DRY</button>
         <button type="button" class="hud-btn" id="btnMute">SFX: ON</button>
@@ -94,10 +95,10 @@
   <!-- TITLE / PAUSE / RUN SUMMARY OVERLAY -->
   <div id="overlay">
     <div class="modal-box">
-      <div class="title-kicker" id="ovKicker">INITIAL D // DOWNHILL SPEC</div>
+      <div class="title-kicker" id="ovKicker">INITIAL D &amp; GRAND PRIX // 120HZ SPEC</div>
       <div class="title-main" id="ovTitle">MIDNIGHT TOUGE</div>
       <div class="title-desc" id="ovDesc">
-        Master weight transfer, gutter hooks, and counter-steering down a midnight mountain pass. Choose your discipline, chassis, and weather:
+        Attack legendary Initial D mountain passes, the Nürburgring Nordschleife, or F1 Grand Prix circuits against your personal Ghost.
       </div>
 
       <div class="result-banner" id="resultBanner">
@@ -107,13 +108,13 @@
 
       <div class="mode-grid">
         <div class="mode-card selected-ta" id="cardTimeAttack">
-          <div class="mc-tag">MODE A // FIXED COURSE + 60HZ GHOST</div>
-          <div class="mc-title">TOUGE TIME-ATTACK</div>
+          <div class="mc-tag" id="taCardTag">MODE A // MT. AKINA + GHOST</div>
+          <div class="mc-title">TIME-ATTACK</div>
           <div class="mc-body">
-            Attack Mt. Akina against your personal cyan Ghost car with live split deltas. Hook inner gutters to rail through hairpins.
+            Race iconic Touge &amp; GP courses against your personal cyan Ghost car with live split deltas and per-track records.
           </div>
           <div class="mc-record">
-            <span>BEST: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
+            <span>TRACK BEST: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
             <span>BEST DRIFT: <strong id="ovBestTaScore">0</strong></span>
           </div>
         </div>
@@ -122,12 +123,43 @@
           <div class="mc-tag">MODE B // PROCEDURAL SUDDEN-DEATH</div>
           <div class="mc-title">UNLIMITED SHUFFLE</div>
           <div class="mc-body">
-            Endless C1-stitched Touge sectors streamed ahead. Heavy barrier impacts end the run—road narrows and tightens every 5 sectors!
+            Endless C1-stitched Touge sectors streamed ahead. Heavy barrier impacts end the run—road narrows and tightens!
           </div>
           <div class="mc-record">
             <span>HIGH SCORE: <strong id="ovHighScore" class="cyan-txt">0</strong></span>
             <span>MAX SECTORS: <strong id="ovMaxSectors">0</strong></span>
           </div>
+        </div>
+      </div>
+
+      <!-- TIME-ATTACK COURSE SELECTOR -->
+      <div class="setup-block" id="courseSelectBlock">
+        <div class="setup-label">TIME-ATTACK CIRCUIT / TOUGE <span class="label-hint">[CLICK TO SELECT]</span></div>
+        <div class="track-grid" id="trackGrid">
+          <button type="button" class="setup-pill active" id="btnTrackAKINA" data-track="AKINA">
+            <strong>MT. AKINA</strong>
+            <span>Initial D // 5 Hairpins</span>
+          </button>
+          <button type="button" class="setup-pill" id="btnTrackIROHAZAKA" data-track="IROHAZAKA">
+            <strong>IROHAZAKA</strong>
+            <span>Initial D // Switchbacks</span>
+          </button>
+          <button type="button" class="setup-pill" id="btnTrackUSUI" data-track="USUI">
+            <strong>USUI PASS</strong>
+            <span>Initial D // C-121 Apex</span>
+          </button>
+          <button type="button" class="setup-pill gp-pill" id="btnTrackNURBURGRING" data-track="NURBURGRING">
+            <strong>NORDSCHLEIFE</strong>
+            <span>Green Hell // Karussell</span>
+          </button>
+          <button type="button" class="setup-pill gp-pill" id="btnTrackSPA" data-track="SPA">
+            <strong>SPA-FRANCORCHAMPS</strong>
+            <span>F1 GP // Eau Rouge</span>
+          </button>
+          <button type="button" class="setup-pill gp-pill" id="btnTrackSUZUKA" data-track="SUZUKA">
+            <strong>SUZUKA CIRCUIT</strong>
+            <span>F1 GP // Esses &amp; 130R</span>
+          </button>
         </div>
       </div>
 
