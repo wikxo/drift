@@ -3,6 +3,7 @@
 export const LEGACY_LEADERBOARD_KEY = 'touge_ta_leaderboard_v1';
 export const ONLINE_RESET_FLAG_KEY = 'touge_online_lb_reset_v2';
 export const CALLSIGN_STORAGE_KEY = 'touge_driver_callsign_v1';
+export const LOCAL_PB_STORAGE_KEY = 'touge_local_pbs_v1';
 
 export const VALID_COURSES = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
 export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
@@ -233,6 +234,92 @@ export function getPersonalCourseStats(entries, carKey = null, currentUid = null
   return { bestTime, bestTimeCar, bestScore, runCount: filtered.length };
 }
 
+export function sanitizeLocalPbStore(raw) {
+  const clean = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+
+  for (const courseId of VALID_COURSES) {
+    const courseRaw = raw[courseId];
+    if (!courseRaw || typeof courseRaw !== 'object' || Array.isArray(courseRaw)) continue;
+    for (const carKey of VALID_CARS) {
+      const rec = courseRaw[carKey];
+      if (!rec || typeof rec !== 'object') continue;
+      const bestTime = Number(rec.bestTime);
+      const bestDrift = Math.round(Number(rec.bestDrift || 0));
+      const validTime = Number.isFinite(bestTime) && bestTime > 0.5 && bestTime <= 3600
+        ? Math.round(bestTime * 1000) / 1000
+        : null;
+      const validDrift = Number.isFinite(bestDrift) && bestDrift >= 0 && bestDrift <= 10000000
+        ? bestDrift
+        : 0;
+      if (validTime === null && validDrift === 0) continue;
+      if (!clean[courseId]) clean[courseId] = {};
+      clean[courseId][carKey] = {
+        bestTime: validTime,
+        bestDrift: validDrift,
+        weather: rec.weather === 'RAIN' ? 'RAIN' : 'DRY',
+        updatedAt: typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? rec.updatedAt : Date.now()
+      };
+    }
+  }
+  return clean;
+}
+
+export function recordLocalPersonalBest(store, { courseId, carKey, time, driftScore, weather }) {
+  const nextStore = sanitizeLocalPbStore(store);
+  if (!VALID_COURSES.includes(courseId) || !VALID_CARS.includes(carKey)) {
+    return { store: nextStore, improvedTime: false, improvedDrift: false, bestTime: null, bestDrift: 0 };
+  }
+  const cleanTime = Math.round(Number(time) * 1000) / 1000;
+  if (!Number.isFinite(cleanTime) || cleanTime <= 0.5 || cleanTime > 3600) {
+    return { store: nextStore, improvedTime: false, improvedDrift: false, bestTime: null, bestDrift: 0 };
+  }
+  const cleanDrift = Math.max(0, Math.min(10000000, Math.round(Number(driftScore) || 0)));
+  const cleanWeather = weather === 'RAIN' ? 'RAIN' : 'DRY';
+
+  if (!nextStore[courseId]) nextStore[courseId] = {};
+  const existing = nextStore[courseId][carKey] || null;
+  const improvedTime = !existing || existing.bestTime === null || cleanTime < existing.bestTime;
+  const improvedDrift = !existing || cleanDrift > existing.bestDrift;
+
+  const bestTime = improvedTime ? cleanTime : existing.bestTime;
+  const bestDrift = improvedDrift ? cleanDrift : existing.bestDrift;
+
+  nextStore[courseId][carKey] = {
+    bestTime,
+    bestDrift,
+    weather: improvedTime ? cleanWeather : existing.weather,
+    updatedAt: Date.now()
+  };
+
+  return { store: nextStore, improvedTime, improvedDrift, bestTime, bestDrift };
+}
+
+export function getEffectivePersonalCourseStats({ onlineEntries, localStore, courseId, carKey = null, currentUid = null }) {
+  const onlineStats = getPersonalCourseStats(onlineEntries, carKey, currentUid);
+  let bestTime = onlineStats.bestTime;
+  let bestTimeCar = onlineStats.bestTimeCar;
+  let bestScore = onlineStats.bestScore;
+
+  const courseLocal = localStore && localStore[courseId] ? localStore[courseId] : null;
+  if (courseLocal) {
+    const carsToCheck = carKey ? [carKey] : VALID_CARS;
+    for (const cKey of carsToCheck) {
+      const rec = courseLocal[cKey];
+      if (!rec) continue;
+      if (rec.bestTime !== null && (bestTime === null || rec.bestTime < bestTime)) {
+        bestTime = rec.bestTime;
+        bestTimeCar = cKey;
+      }
+      if (rec.bestDrift > bestScore) {
+        bestScore = rec.bestDrift;
+      }
+    }
+  }
+
+  return { bestTime, bestTimeCar, bestScore };
+}
+
 export function computeGhostDelta({ ghost, ghostBestTime, tickCount, runTime, carS, carSpeed, finishS, ghostStride = 2 }) {
   if (!Array.isArray(ghost) || ghost.length === 0) return null;
   const gIdx = Math.floor(tickCount / ghostStride);
@@ -275,3 +362,28 @@ export function clampStartBarricadePos(carState, activeNodes, startNodeIdx, half
   }
   return true;
 }
+
+export function formatAuthError(error, hostname = (typeof window !== 'undefined' ? window.location.hostname : '')) {
+  const code = error && typeof error === 'object' && typeof error.code === 'string' ? error.code : '';
+  switch (code) {
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by your browser. Allow popups for this site and try again.';
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in window closed before finishing. If you are in an embedded preview, allow popups or open the app in a new tab.';
+    case 'auth/cancelled-popup-request':
+      return 'A sign-in popup was already open. Click Sign In again.';
+    case 'auth/unauthorized-domain':
+      return `This domain (${hostname || 'current host'}) is not authorized for Google Sign-In. Open the app from its preview URL or add it in Firebase Auth settings.`;
+    case 'auth/operation-not-allowed':
+      return 'Google Sign-In is not enabled for this Firebase project.';
+    case 'auth/network-request-failed':
+      return 'Network error contacting Google Sign-In. Check your connection and try again.';
+    case 'auth/web-storage-unsupported':
+      return 'Browser storage is blocked in this frame. Allow cookies/storage or open the app in a new tab.';
+    default:
+      return code
+        ? `Google Sign-In failed (${code}). Try allowing popups or opening the app in a new tab.`
+        : 'Google Sign-In failed. Your personal bests are still saved locally on this device.';
+  }
+}
+

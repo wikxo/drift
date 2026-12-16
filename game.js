@@ -11,17 +11,22 @@ import {
   LEGACY_LEADERBOARD_KEY,
   ONLINE_RESET_FLAG_KEY,
   CALLSIGN_STORAGE_KEY,
+  LOCAL_PB_STORAGE_KEY,
   CAR_META,
   formatTime,
   sanitizeDriverName,
   sanitizeGhost,
+  sanitizeLocalPbStore,
+  recordLocalPersonalBest,
+  getEffectivePersonalCourseStats,
   queryLeaderboard,
   getCarClassSummary,
-  getPersonalCourseStats,
   computeGhostDelta,
   clampStartBarricadePos
 } from './leaderboard.js';
 import {
+  auth,
+  formatAuthError,
   isCurrentUserAdmin,
   signInWithGoogle,
   signOutUser,
@@ -163,14 +168,6 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   const $ = (id) => document.getElementById(id);
   const dom = {
-    titleScreen: $('titleScreen'),
-    btnTitleAuth: $('btnTitleAuth'), titleAuthDot: $('titleAuthDot'), titleAuthLabel: $('titleAuthLabel'),
-    btnTitleMute: $('btnTitleMute'), titleMuteLabel: $('titleMuteLabel'),
-    titleCourseLabel: $('titleCourseLabel'), titleCarLabel: $('titleCarLabel'),
-    titleModeLabel: $('titleModeLabel'), titleWeatherLabel: $('titleWeatherLabel'),
-    btnTitlePlay: $('btnTitlePlay'), btnTitleSetup: $('btnTitleSetup'),
-    btnTitleLeaderboard: $('btnTitleLeaderboard'), titleLbCount: $('titleLbCount'),
-    titleRecordLabel: $('titleRecordLabel'), titleRecordValue: $('titleRecordValue'),
     startLineHint: $('startLineHint'),
     telemetryCard: $('telemetryCard'), hudModeName: $('hudModeName'),
     lblPrimary: $('lblPrimary'), valPrimary: $('valPrimary'),
@@ -187,11 +184,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     btnWeatherHud: $('btnWeatherHud'), btnLeaderboardHud: $('btnLeaderboardHud'),
     btnMute: $('btnMute'), btnMenu: $('btnMenu'),
     gearVal: $('gearVal'), speedVal: $('speedVal'),
-    overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'),
-    btnModalBack: $('btnModalBack'), btnModalBackLabel: $('btnModalBackLabel'),
-    btnReturnTitle: $('btnReturnTitle'),
+    overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
-    btnResultSignIn: $('btnResultSignIn'), btnResultBoard: $('btnResultBoard'),
+    btnResultSignIn: $('btnResultSignIn'), btnResultBoard: $('btnResultBoard'), resAuthError: $('resAuthError'),
     tabSetup: $('tabSetup'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
     panelSetup: $('panelSetup'), panelLeaderboard: $('panelLeaderboard'),
     cardTimeAttack: $('cardTimeAttack'), taCardTag: $('taCardTag'), cardUnlimited: $('cardUnlimited'),
@@ -208,6 +203,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
     lbAuthSignedOut: $('lbAuthSignedOut'), lbAuthSignedIn: $('lbAuthSignedIn'),
     inputCallsign: $('inputCallsign'), btnGoogleSignIn: $('btnGoogleSignIn'), btnGoogleSignOut: $('btnGoogleSignOut'),
+    lbAuthError: $('lbAuthError'),
     lbCourseBar: $('lbCourseBar'), lbActiveCourseName: $('lbActiveCourseName'),
     lbCarSummary: $('lbCarSummary'), lbCarFilters: $('lbCarFilters'),
     btnLbSortTime: $('btnLbSortTime'), btnLbSortDrift: $('btnLbSortDrift'),
@@ -218,7 +214,7 @@ function getCarGhostStorageKey(courseId, carKey) {
   };
 
   // ==========================================================================
-  // STATE, ONLINE TIME-ATTACK LEADERBOARD, PER-CAR GHOSTS & TRACK BUFFERS
+  // STATE, ONLINE TIME-ATTACK LEADERBOARD, LOCAL PBS, GHOSTS & TRACK BUFFERS
   // ==========================================================================
   let gameMode = MODE_TA;
   let selectedCourseKey = 'AKINA';
@@ -227,7 +223,6 @@ function getCarGhostStorageKey(courseId, carKey) {
   let isRain = false;
   let paceNotesEnabled = true;
   let overlayOpen = true;
-  let overlayView = 'TITLE'; // 'TITLE' | 'MODAL'
   let hasLaunchedOnce = false;
   let runFinished = false;
   let runCrashed = false;
@@ -237,9 +232,6 @@ function getCarGhostStorageKey(courseId, carKey) {
   let crashMenuTimer = null;
 
   let activeModalTab = 'SETUP';
-  let attractNodeFloat = 45;
-  let attractLastTime = 0;
-  let attractLastDraw = 0;
   let lbCourseKey = 'AKINA';
   let lbCarFilter = 'ALL';
   let lbSortBy = 'TIME';
@@ -252,7 +244,10 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   let currentUser = null;
   let authReady = false;
+  let authBusy = false;
+  let authError = '';
   let driverCallsign = sanitizeDriverName(loadStorage(CALLSIGN_STORAGE_KEY, ''), 'DRIVER');
+  let localPbStore = sanitizeLocalPbStore(loadStorage(LOCAL_PB_STORAGE_KEY, {}));
   let pendingOnlineRun = null;
   let lbSyncError = null;
   const onlineEntriesByCourse = {};
@@ -336,8 +331,20 @@ function getCarGhostStorageKey(courseId, carKey) {
   function getActiveCourseRecord() {
     const entries = getCourseEntries(selectedCourseKey);
     const uid = currentUser ? currentUser.uid : null;
-    const carStats = getPersonalCourseStats(entries, selectedCarKey, uid);
-    const courseStats = getPersonalCourseStats(entries, null, uid);
+    const carStats = getEffectivePersonalCourseStats({
+      onlineEntries: entries,
+      localStore: localPbStore,
+      courseId: selectedCourseKey,
+      carKey: selectedCarKey,
+      currentUid: uid
+    });
+    const courseStats = getEffectivePersonalCourseStats({
+      onlineEntries: entries,
+      localStore: localPbStore,
+      courseId: selectedCourseKey,
+      carKey: null,
+      currentUid: uid
+    });
     return {
       bestTime: carStats.bestTime,
       bestScore: courseStats.bestScore,
@@ -360,14 +367,12 @@ function getCarGhostStorageKey(courseId, carKey) {
   function syncBodyState() {
     if (!overlayOpen) {
       document.body.dataset.state = 'playing';
-    } else if (overlayView === 'TITLE') {
-      document.body.dataset.state = 'title';
     } else if (runFinished || runCrashed) {
       document.body.dataset.state = 'gameover';
     } else if (hasLaunchedOnce) {
       document.body.dataset.state = 'paused';
     } else {
-      document.body.dataset.state = 'menu';
+      document.body.dataset.state = 'title';
     }
   }
 
@@ -585,19 +590,28 @@ function getCarGhostStorageKey(courseId, carKey) {
     const signedIn = Boolean(currentUser);
     if (dom.lbAuthSignedOut) dom.lbAuthSignedOut.classList.toggle('hidden', signedIn);
     if (dom.lbAuthSignedIn) dom.lbAuthSignedIn.classList.toggle('hidden', !signedIn);
-    if (dom.btnGoogleSignIn) dom.btnGoogleSignIn.classList.toggle('hidden', signedIn);
+    if (dom.btnGoogleSignIn) {
+      dom.btnGoogleSignIn.classList.toggle('hidden', signedIn);
+      dom.btnGoogleSignIn.disabled = authBusy;
+      dom.btnGoogleSignIn.textContent = authBusy ? 'Signing in...' : 'Sign In with Google';
+    }
     if (dom.btnGoogleSignOut) dom.btnGoogleSignOut.classList.toggle('hidden', !signedIn);
     if (dom.inputCallsign && signedIn && document.activeElement !== dom.inputCallsign) {
       dom.inputCallsign.value = driverCallsign;
     }
     if (dom.btnResultSignIn) {
       dom.btnResultSignIn.classList.toggle('hidden', signedIn || !pendingOnlineRun);
+      dom.btnResultSignIn.disabled = authBusy;
+      dom.btnResultSignIn.textContent = authBusy ? 'Signing in...' : 'Sign In to Post Online';
     }
-    if (dom.titleAuthLabel) {
-      dom.titleAuthLabel.textContent = signedIn ? driverCallsign : 'Sign In';
+    const showErr = Boolean(authError) && !signedIn;
+    if (dom.lbAuthError) {
+      dom.lbAuthError.textContent = showErr ? authError : '';
+      dom.lbAuthError.classList.toggle('hidden', !showErr);
     }
-    if (dom.titleAuthDot) {
-      dom.titleAuthDot.classList.toggle('signed-in', signedIn);
+    if (dom.resAuthError) {
+      dom.resAuthError.textContent = showErr ? authError : '';
+      dom.resAuthError.classList.toggle('hidden', !showErr || !pendingOnlineRun);
     }
   }
 
@@ -614,14 +628,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
     if (dom.panelSetup) dom.panelSetup.classList.toggle('hidden', isBoard);
     if (dom.panelLeaderboard) dom.panelLeaderboard.classList.toggle('hidden', !isBoard);
+    if (dom.ovDesc) dom.ovDesc.classList.toggle('hidden', isBoard);
 
     if (!runFinished && !runCrashed) {
       const canResume = hasLaunchedOnce && runStarted;
       if (dom.ovKicker) {
-        dom.ovKicker.textContent = isBoard ? 'Online Standings' : (canResume ? 'Paused' : 'Race Configuration');
+        dom.ovKicker.textContent = isBoard ? 'Online Standings' : (canResume ? 'Paused' : 'Mountain Pass & Grand Prix');
       }
       if (dom.ovTitle) {
-        dom.ovTitle.textContent = isBoard ? 'LEADERBOARD' : (canResume ? 'MIDNIGHT TOUGE' : 'RACE SETUP');
+        dom.ovTitle.textContent = isBoard ? 'LEADERBOARD' : 'MIDNIGHT TOUGE';
       }
     }
 
@@ -760,7 +775,6 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     const selectedCount = String(getCourseEntries(selectedCourseKey).length);
     if (dom.lbTabBadge) dom.lbTabBadge.textContent = selectedCount;
-    if (dom.titleLbCount) dom.titleLbCount.textContent = selectedCount;
 
     dom.lbTableBody.innerHTML = '';
     if (rows.length === 0) {
@@ -889,14 +903,6 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.btnPaceOn) dom.btnPaceOn.classList.toggle('active', paceNotesEnabled);
     if (dom.btnPaceOff) dom.btnPaceOff.classList.toggle('active', !paceNotesEnabled);
     if (!paceNotesEnabled && dom.paceNote) dom.paceNote.classList.remove('visible', 'danger');
-
-    // Sync full-screen Title Screen loadout line
-    if (dom.titleCourseLabel) {
-      dom.titleCourseLabel.textContent = gameMode === MODE_TA ? courseLabel : 'Endless Pass';
-    }
-    if (dom.titleCarLabel) dom.titleCarLabel.textContent = spec.name;
-    if (dom.titleModeLabel) dom.titleModeLabel.textContent = gameMode === MODE_TA ? 'Time-Attack' : 'Unlimited';
-    if (dom.titleWeatherLabel) dom.titleWeatherLabel.textContent = isRain ? 'Rain' : 'Dry';
   }
 
   function selectCourse(courseKey, announce = false) {
@@ -905,7 +911,6 @@ function getCarGhostStorageKey(courseId, carKey) {
     lbCourseKey = courseKey;
     activeCourse = getCourse(courseKey);
     if (gameMode !== MODE_TA) gameMode = MODE_TA;
-    attractNodeFloat = Math.min(activeCourse.nodes.length - 40, activeCourse.startNodeIdx + 32);
     ensureCourseSubscription(courseKey);
     dom.resultBanner.classList.remove('visible', 'crash');
     resetRun();
@@ -970,17 +975,6 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     const totalCourseEntries = String(getCourseEntries(selectedCourseKey).length);
     if (dom.lbTabBadge) dom.lbTabBadge.textContent = totalCourseEntries;
-    if (dom.titleLbCount) dom.titleLbCount.textContent = totalCourseEntries;
-
-    if (dom.titleRecordLabel && dom.titleRecordValue) {
-      if (isTA) {
-        dom.titleRecordLabel.textContent = `${spec.short} Best`;
-        dom.titleRecordValue.textContent = formatTime(rec.bestTime);
-      } else {
-        dom.titleRecordLabel.textContent = 'High Score';
-        dom.titleRecordValue.textContent = unlimRecords.highScore.toLocaleString();
-      }
-    }
 
     refreshSetupUI();
     renderAuthBar();
@@ -1009,14 +1003,12 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function launchGame(announceBanner = true) {
-    stopAttractLoop();
     if (runFinished || runCrashed) {
       dom.resultBanner.classList.remove('visible', 'crash');
       resetRun();
     }
     hasLaunchedOnce = true;
     overlayOpen = false;
-    overlayView = 'MODAL';
     dom.overlay.classList.add('hidden');
     clearInputKeys();
     syncBodyState();
@@ -1045,40 +1037,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
-  function openTitleScreen() {
+  function openPauseMenu(kicker = 'Mountain Pass & Grand Prix', title = 'MIDNIGHT TOUGE', tab = 'SETUP') {
     overlayOpen = true;
-    overlayView = 'TITLE';
-    clearInputKeys();
-    const spec = CAR_PRESETS[selectedCarKey];
-    audio.update(0.15, 0, 0, false, isRain, spec.audioPitch);
-    dom.overlay.classList.add('hidden');
-    dom.resultBanner.classList.remove('visible', 'crash');
-    if (runStarted || runFinished || runCrashed) {
-      hasLaunchedOnce = false;
-      resetRun();
-    }
-    refreshOverlayRecords();
-    syncBodyState();
-    startAttractLoop();
-  }
-
-  function openPauseMenu(kicker = 'Race Configuration', title = 'MIDNIGHT TOUGE', tab = 'SETUP') {
-    stopAttractLoop();
-    overlayOpen = true;
-    overlayView = 'MODAL';
     clearInputKeys();
     const spec = CAR_PRESETS[selectedCarKey];
     audio.update(0.15, 0, 0, false, isRain, spec.audioPitch);
     dom.ovKicker.textContent = kicker;
     dom.ovTitle.textContent = title;
     const canResume = hasLaunchedOnce && runStarted && !runFinished && !runCrashed;
-    dom.btnStartRun.textContent = canResume ? 'Resume Run' : 'Launch Run';
-    if (dom.btnModalBackLabel) {
-      dom.btnModalBackLabel.textContent = canResume ? 'Resume' : 'Title';
-    }
-    if (dom.btnReturnTitle) {
-      dom.btnReturnTitle.classList.toggle('hidden', !hasLaunchedOnce);
-    }
+    dom.btnStartRun.textContent = canResume ? 'Resume Run [Enter]' : 'Launch Run [Enter]';
     lbCourseKey = selectedCourseKey;
     refreshOverlayRecords();
     setModalTab(tab);
@@ -1093,8 +1060,10 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     if (!currentUser) {
       pendingOnlineRun = { ...runPayload, ghostFrames };
-      dom.resHeadline.textContent = `${course.name} Finished — Sign In to Post Online`;
-      dom.resDetails.textContent = `Time ${formatTime(runPayload.time)} · Drift ${runPayload.driftScore.toLocaleString()} · ${spec.short}`;
+      dom.resHeadline.textContent = runPayload.localImprovedTime
+        ? `New Local ${spec.short} Personal Best on ${course.name}`
+        : `${course.name} Finished · Saved Locally`;
+      dom.resDetails.textContent = `Time ${formatTime(runPayload.time)} · Local ${spec.short} Best ${formatTime(runPayload.localBestTime)} · Drift ${runPayload.driftScore.toLocaleString()}`;
       renderAuthBar();
       return;
     }
@@ -1128,8 +1097,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       updateHudStaticMode();
       renderLeaderboardUI();
     } catch (err) {
-      dom.resHeadline.textContent = `${course.name} Finished — Sync Error`;
-      dom.resDetails.textContent = `Time ${formatTime(runPayload.time)} · Drift ${runPayload.driftScore.toLocaleString()} · Could not submit online record.`;
+      dom.resHeadline.textContent = `${course.name} Finished — Saved Locally (Sync Error)`;
+      dom.resDetails.textContent = `Time ${formatTime(runPayload.time)} · Local ${spec.short} Best ${formatTime(runPayload.localBestTime)} · Could not upload online.`;
       console.error('Failed to submit online Time-Attack run:', err);
     }
   }
@@ -1138,28 +1107,54 @@ function getCarGhostStorageKey(courseId, carKey) {
     runFinished = true;
     const spec = CAR_PRESETS[selectedCarKey];
     const ghostSnapshot = currentGhostRec.length > 0 ? currentGhostRec.slice() : null;
-    const prevRec = getActiveCourseRecord();
+    const driftScore = Math.round(scoreState.totalScore);
+    const weather = isRain ? 'RAIN' : 'DRY';
 
-    if (ghostSnapshot && (prevRec.bestTime === null || exactTime < prevRec.bestTime)) {
+    // Always persist personal best locally first (never uploaded unless signed in)
+    const localRes = recordLocalPersonalBest(localPbStore, {
+      courseId: selectedCourseKey,
+      carKey: selectedCarKey,
+      time: exactTime,
+      driftScore,
+      weather
+    });
+    localPbStore = localRes.store;
+    saveStorage(LOCAL_PB_STORAGE_KEY, localPbStore);
+
+    if (ghostSnapshot && (localRes.improvedTime || !getCarGhost(selectedCourseKey, selectedCarKey))) {
       saveCarGhost(selectedCourseKey, selectedCarKey, ghostSnapshot);
     }
 
     lbCourseKey = selectedCourseKey;
     lbCarFilter = 'ALL';
     ensureCourseSubscription(lbCourseKey);
+    updateHudStaticMode();
 
     dom.resultBanner.className = 'result-banner visible';
     if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'inline-block';
-    dom.resHeadline.textContent = `${activeCourse.name} Finish Gate Crossed · ${spec.short}`;
-    dom.resDetails.textContent = `Time ${formatTime(exactTime)} · Drift ${scoreState.totalScore.toLocaleString()} · ${spec.short}`;
 
     const runPayload = {
       courseId: selectedCourseKey,
       carKey: selectedCarKey,
       time: exactTime,
-      driftScore: Math.round(scoreState.totalScore),
-      weather: isRain ? 'RAIN' : 'DRY'
+      driftScore,
+      weather,
+      localImprovedTime: localRes.improvedTime,
+      localBestTime: localRes.bestTime
     };
+
+    if (!currentUser) {
+      pendingOnlineRun = { ...runPayload, ghostFrames: ghostSnapshot };
+      dom.resHeadline.textContent = localRes.improvedTime
+        ? `New Local ${spec.short} Personal Best on ${activeCourse.name}`
+        : `${activeCourse.name} Finished · Saved Locally`;
+      dom.resDetails.textContent = `Time ${formatTime(exactTime)} · Local ${spec.short} Best ${formatTime(localRes.bestTime)} · Drift ${driftScore.toLocaleString()}`;
+      openPauseMenu('Run Complete', 'FINISH', 'LEADERBOARD');
+      return;
+    }
+
+    dom.resHeadline.textContent = `${activeCourse.name} Finish Gate Crossed · ${spec.short}`;
+    dom.resDetails.textContent = `Time ${formatTime(exactTime)} · Drift ${driftScore.toLocaleString()} · ${spec.short}`;
 
     openPauseMenu('Run Complete', 'FINISH', 'LEADERBOARD');
     postOnlineRun(runPayload, ghostSnapshot);
@@ -2239,34 +2234,33 @@ const tops = spec.gears === 8
     ctx.restore();
   }
 
-  function renderWorld(alpha, attractPose = null) {
+  function renderWorld(alpha) {
     const w = window.innerWidth, h = window.innerHeight;
     ctx.fillStyle = isRain ? '#060a12' : '#0b0f17';
     ctx.fillRect(0, 0, w, h);
 
-    const interpX = attractPose ? attractPose.x : (car.prevX + (car.x - car.prevX) * alpha);
-    const interpY = attractPose ? attractPose.y : (car.prevY + (car.y - car.prevY) * alpha);
-    const interpAngle = attractPose ? attractPose.angle : lerpAngle(car.prevAngle, car.angle, alpha);
-    const interpRoll = attractPose ? attractPose.roll : (car.prevBodyRoll + (car.bodyRoll - car.prevBodyRoll) * alpha);
-    const interpLean = attractPose ? attractPose.lean : (car.prevLean + (car.leanAngle - car.prevLean) * alpha);
-    const interpWheelie = attractPose ? 0 : (car.prevWheelie + (car.wheelie - car.prevWheelie) * alpha);
+    const interpX = car.prevX + (car.x - car.prevX) * alpha;
+    const interpY = car.prevY + (car.y - car.prevY) * alpha;
+    const interpAngle = lerpAngle(car.prevAngle, car.angle, alpha);
+    const interpRoll = car.prevBodyRoll + (car.bodyRoll - car.prevBodyRoll) * alpha;
+    const interpLean = car.prevLean + (car.leanAngle - car.prevLean) * alpha;
+    const interpWheelie = car.prevWheelie + (car.wheelie - car.prevWheelie) * alpha;
 
-    const interpCamX = attractPose ? attractPose.camX : (cam.prevX + (cam.x - cam.prevX) * alpha);
-    const interpCamY = attractPose ? attractPose.camY : (cam.prevY + (cam.y - cam.prevY) * alpha);
-    const interpZoom = attractPose ? attractPose.zoom : (cam.prevZoom + (cam.zoom - cam.prevZoom) * alpha);
+    const interpCamX = cam.prevX + (cam.x - cam.prevX) * alpha;
+    const interpCamY = cam.prevY + (cam.y - cam.prevY) * alpha;
+    const interpZoom = cam.prevZoom + (cam.zoom - cam.prevZoom) * alpha;
 
-    const shakeX = (!attractPose && cam.shake > 0) ? (Math.random() - 0.5) * cam.shake : 0;
-    const shakeY = (!attractPose && cam.shake > 0) ? (Math.random() - 0.5) * cam.shake : 0;
+    const shakeX = cam.shake > 0 ? (Math.random() - 0.5) * cam.shake : 0;
+    const shakeY = cam.shake > 0 ? (Math.random() - 0.5) * cam.shake : 0;
 
     ctx.save();
-    ctx.translate(w * (attractPose ? 0.62 : 0.5) + shakeX, h * 0.5 + shakeY);
+    ctx.translate(w * 0.5 + shakeX, h * 0.5 + shakeY);
     ctx.scale(interpZoom, interpZoom);
     ctx.translate(-interpCamX, -interpCamY);
 
     const nodes = activeNodes;
-    const focusIdx = attractPose ? attractPose.nodeIdx : car.nearestArrayIdx;
-    const iStart = Math.max(0, focusIdx - 95);
-    const iEnd = Math.min(nodes.length - 1, focusIdx + 165);
+    const iStart = Math.max(0, car.nearestArrayIdx - 95);
+    const iEnd = Math.min(nodes.length - 1, car.nearestArrayIdx + 165);
     const isGPCourse = gameMode === MODE_TA && activeCourse.category === 'GP';
     const hasGutters = gameMode === MODE_UNLIM || activeCourse.hasGutters;
     const overheadGantries = [];
@@ -2745,9 +2739,8 @@ const tops = spec.gears === 8
     if (code === 'KeyT') {
       setWeather(!isRain, !overlayOpen);
     } else if (code === 'KeyL') {
-      if (overlayOpen && overlayView === 'MODAL' && activeModalTab === 'LEADERBOARD') {
-        if (hasLaunchedOnce) setModalTab('SETUP');
-        else openTitleScreen();
+      if (overlayOpen && activeModalTab === 'LEADERBOARD') {
+        setModalTab('SETUP');
       } else {
         openPauseMenu('Online Standings', 'LEADERBOARD', 'LEADERBOARD');
       }
@@ -2759,9 +2752,8 @@ const tops = spec.gears === 8
     } else if (code === 'KeyM') {
       setMode(gameMode === MODE_TA ? MODE_UNLIM : MODE_TA, !overlayOpen);
     } else if (code === 'Escape' || code === 'KeyP') {
-      if (overlayOpen && overlayView === 'MODAL' && !runFinished && !runCrashed) {
-        if (hasLaunchedOnce && runStarted) launchGame(false);
-        else openTitleScreen();
+      if (overlayOpen && !runFinished && !runCrashed && hasLaunchedOnce) {
+        launchGame(false);
       } else if (!overlayOpen) {
         openPauseMenu('Paused', 'MIDNIGHT TOUGE', 'SETUP');
       }
@@ -2791,55 +2783,60 @@ const tops = spec.gears === 8
     });
   }
 
-  async function handleGoogleSignIn() {
+  async function handleGoogleSignIn(e) {
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (authBusy) return;
+    authBusy = true;
+    authError = '';
+    renderAuthBar();
+
     try {
       const cred = await signInWithGoogle();
-      if (cred && cred.user && pendingOnlineRun) {
+      const signedInUser = (cred && cred.user) || auth.currentUser || null;
+      if (signedInUser) {
+        currentUser = signedInUser;
+        if (!loadStorage(CALLSIGN_STORAGE_KEY, null)) {
+          const preferred = signedInUser.displayName ? signedInUser.displayName.split(' ')[0] : 'DRIVER';
+          driverCallsign = sanitizeDriverName(preferred, 'DRIVER');
+        }
+      }
+      authError = '';
+      renderAuthBar();
+      updateHudStaticMode();
+      if (overlayOpen && activeModalTab === 'LEADERBOARD') {
+        renderLeaderboardUI();
+      }
+      if (signedInUser && pendingOnlineRun) {
         const toPost = pendingOnlineRun;
         pendingOnlineRun = null;
         await postOnlineRun(toPost, toPost.ghostFrames || null);
       }
     } catch (err) {
-      console.error('Google sign-in cancelled or failed:', err);
+      authError = formatAuthError(err);
+      console.error('Google sign-in failed:', err);
+    } finally {
+      authBusy = false;
+      renderAuthBar();
     }
   }
 
   function syncMuteLabels(muted) {
     if (dom.btnMute) dom.btnMute.textContent = muted ? 'SFX Off' : 'SFX On';
-    if (dom.titleMuteLabel) dom.titleMuteLabel.textContent = muted ? 'Sound Off' : 'Sound On';
   }
-
-  // Title Screen primary actions
-  bindBtn(dom.btnTitlePlay, () => launchGame(true));
-  bindBtn(dom.btnTitleSetup, () => openPauseMenu('Race Configuration', 'RACE SETUP', 'SETUP'));
-  bindBtn(dom.btnTitleLeaderboard, () => openPauseMenu('Online Standings', 'LEADERBOARD', 'LEADERBOARD'));
-  bindBtn(dom.btnTitleAuth, () => {
-    if (currentUser) {
-      openPauseMenu('Online Standings', 'LEADERBOARD', 'LEADERBOARD');
-    } else {
-      handleGoogleSignIn();
-    }
-  });
-  bindBtn(dom.btnTitleMute, () => syncMuteLabels(audio.toggleMute()));
-
-  bindBtn(dom.btnModalBack, () => {
-    const canResume = hasLaunchedOnce && runStarted && !runFinished && !runCrashed;
-    if (canResume) launchGame(false);
-    else openTitleScreen();
-  });
-  bindBtn(dom.btnReturnTitle, () => openTitleScreen());
 
   bindBtn(dom.tabSetup, () => setModalTab('SETUP'));
   bindBtn(dom.tabLeaderboard, () => setModalTab('LEADERBOARD'));
   bindBtn(dom.btnResultBoard, () => setModalTab('LEADERBOARD'));
-  bindBtn(dom.btnResultSignIn, handleGoogleSignIn);
-  bindBtn(dom.btnGoogleSignIn, handleGoogleSignIn);
+  if (dom.btnResultSignIn) dom.btnResultSignIn.addEventListener('click', handleGoogleSignIn);
+  if (dom.btnGoogleSignIn) dom.btnGoogleSignIn.addEventListener('click', handleGoogleSignIn);
   bindBtn(dom.btnGoogleSignOut, async () => {
     try {
       await signOutUser();
+      authError = '';
       latestRunId = null;
       resetClearArm();
       resetAdminArm();
+      renderAuthBar();
     } catch (err) {
       console.error('Sign-out failed:', err);
     }
@@ -2942,105 +2939,17 @@ const tops = spec.gears === 8
   bindBtn(dom.btnMute, () => syncMuteLabels(audio.toggleMute()));
   bindBtn(dom.btnMenu, () => openPauseMenu('Paused', 'MIDNIGHT TOUGE', 'SETUP'));
 
-  // Kill any previously running game or title attract loop before starting
+  // Kill any previously running game loop before starting
   if (window.__tougeRafId) {
     cancelAnimationFrame(window.__tougeRafId);
     window.__tougeRafId = null;
-  }
-  if (window.__tougeAttractRafId) {
-    cancelAnimationFrame(window.__tougeAttractRafId);
-    window.__tougeAttractRafId = null;
   }
 
   let lastFrameTime = performance.now();
   let accumulator = 0;
 
-  function computeAttractPose() {
-    const nodes = activeNodes;
-    if (!nodes || nodes.length < 4) return null;
-    const minIdx = Math.min(nodes.length - 3, Math.max(10, (gameMode === MODE_TA ? activeCourse.startNodeIdx : 20) + 12));
-    const maxIdx = Math.max(minIdx + 2, nodes.length - 36);
-    if (attractNodeFloat < minIdx || attractNodeFloat >= maxIdx) {
-      attractNodeFloat = minIdx;
-    }
-    const idx = Math.floor(attractNodeFloat);
-    const frac = attractNodeFloat - idx;
-    const n0 = nodes[idx];
-    const n1 = nodes[Math.min(nodes.length - 1, idx + 1)];
-    const x = n0.x + (n1.x - n0.x) * frac;
-    const y = n0.y + (n1.y - n0.y) * frac;
-    const trackAngle = lerpAngle(n0.angle, n1.angle, frac);
-    const kappa = n0.kappa + (n1.kappa - n0.kappa) * frac;
-    const slip = Math.max(-0.34, Math.min(0.34, kappa * 68));
-    const lookIdx = Math.min(nodes.length - 1, idx + 8);
-    const nl = nodes[lookIdx];
-    const camX = x + (nl.x - x) * 0.55;
-    const camY = y + (nl.y - y) * 0.55;
-    return {
-      x,
-      y,
-      angle: trackAngle + slip,
-      roll: Math.max(-0.85, Math.min(0.85, kappa * 240)),
-      lean: Math.max(-0.9, Math.min(0.9, kappa * 260)),
-      camX,
-      camY,
-      zoom: 0.92,
-      nodeIdx: idx
-    };
-  }
-
-  function stopAttractLoop() {
-    if (window.__tougeAttractRafId) {
-      cancelAnimationFrame(window.__tougeAttractRafId);
-      window.__tougeAttractRafId = null;
-    }
-  }
-
-  function attractFrame(now) {
-    if (!overlayOpen || overlayView !== 'TITLE') {
-      window.__tougeAttractRafId = null;
-      return;
-    }
-
-    if (!document.hidden && now - attractLastDraw >= 32) {
-      const dt = Math.min(0.08, Math.max(0, (now - attractLastTime) / 1000));
-      attractLastTime = now;
-      attractLastDraw = now;
-      attractNodeFloat += dt * 7.2;
-
-      if (isRain) {
-        const w = window.innerWidth, h = window.innerHeight;
-        for (const r of rainDrops) {
-          r.y += r.spd * dt * 0.85;
-          r.x -= r.spd * dt * 0.22;
-          if (r.y > h + 20) { r.y = -20; r.x = Math.random() * (w + 180); }
-          if (r.x < -30) { r.x = w + 30; }
-        }
-      }
-
-      const pose = computeAttractPose();
-      if (pose) renderWorld(0, pose);
-    }
-
-    window.__tougeAttractRafId = requestAnimationFrame(attractFrame);
-  }
-
-  function startAttractLoop() {
-    stopAttractLoop();
-    attractLastTime = performance.now();
-    attractLastDraw = 0;
-    const pose = computeAttractPose();
-    if (pose) renderWorld(0, pose);
-    window.__tougeAttractRafId = requestAnimationFrame(attractFrame);
-  }
-
   function renderIdleFrame() {
     if (!activeNodes || activeNodes.length < 2) return;
-    if (overlayOpen && overlayView === 'TITLE') {
-      const pose = computeAttractPose();
-      renderWorld(0, pose);
-      return;
-    }
     renderWorld(0);
     renderMinimap();
     updateHudTelemetry();
@@ -3093,9 +3002,12 @@ const tops = spec.gears === 8
   subscribeToAuth((user) => {
     authReady = true;
     currentUser = user || null;
-    if (user && !loadStorage(CALLSIGN_STORAGE_KEY, null)) {
-      const preferred = user.displayName ? user.displayName.split(' ')[0] : 'DRIVER';
-      driverCallsign = sanitizeDriverName(preferred, 'DRIVER');
+    if (user) {
+      authError = '';
+      if (!loadStorage(CALLSIGN_STORAGE_KEY, null)) {
+        const preferred = user.displayName ? user.displayName.split(' ')[0] : 'DRIVER';
+        driverCallsign = sanitizeDriverName(preferred, 'DRIVER');
+      }
     }
     renderAuthBar();
     updateHudStaticMode();
@@ -3109,5 +3021,6 @@ const tops = spec.gears === 8
   if (urlParams.get('autostart') === '1') {
     launchGame(false);
   } else {
-    openTitleScreen();
+    syncBodyState();
+    renderIdleFrame();
   }

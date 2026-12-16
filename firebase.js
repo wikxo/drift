@@ -1,10 +1,15 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
-  signOut
+  signOut,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -46,8 +51,28 @@ export const OperationType = Object.freeze({
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+
+function initResilientAuth(firebaseApp) {
+  if (typeof window === 'undefined') return getAuth(firebaseApp);
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth = initResilientAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export { formatAuthError } from './leaderboard.js';
 
 export function handleFirestoreError(error, operationType, path) {
   const errInfo = {
@@ -93,8 +118,8 @@ export function isCurrentUserAdmin(user) {
   );
 }
 
-export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export function signInWithGoogle() {
+  return signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
 }
 
 export async function signOutUser() {

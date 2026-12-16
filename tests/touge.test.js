@@ -9,6 +9,10 @@ import {
   sanitizeOnlineEntry,
   validateOnlinePayload,
   mergePersonalBest,
+  sanitizeLocalPbStore,
+  recordLocalPersonalBest,
+  getEffectivePersonalCourseStats,
+  formatAuthError,
   queryLeaderboard,
   getCarClassSummary,
   getPersonalCourseStats,
@@ -157,6 +161,76 @@ test('mergePersonalBest preserves fastest time and highest drift score while ski
   assert.equal(timePB.nextTime, 18.9);
   assert.equal(timePB.nextDrift, 5000);
   assert.equal(timePB.nextWeather, 'RAIN');
+});
+
+test('local personal best store persists fastest time and highest drift without requiring sign-in', () => {
+  // Invalid data is stripped cleanly
+  const sanitized = sanitizeLocalPbStore({
+    AKINA: { AE86: { bestTime: -5, bestDrift: 0 }, BADCAR: { bestTime: 10, bestDrift: 500 } },
+    BOGUS_COURSE: { AE86: { bestTime: 12, bestDrift: 100 } }
+  });
+  assert.deepEqual(sanitized, {});
+
+  // First local run sets PB
+  const r1 = recordLocalPersonalBest({}, {
+    courseId: 'AKINA', carKey: 'AE86', time: 42.35, driftScore: 8400, weather: 'DRY'
+  });
+  assert.equal(r1.improvedTime, true);
+  assert.equal(r1.improvedDrift, true);
+  assert.equal(r1.bestTime, 42.35);
+  assert.equal(r1.bestDrift, 8400);
+
+  // Slower run with higher drift keeps fastest time and updates drift
+  const r2 = recordLocalPersonalBest(r1.store, {
+    courseId: 'AKINA', carKey: 'AE86', time: 45.1, driftScore: 12650, weather: 'RAIN'
+  });
+  assert.equal(r2.improvedTime, false);
+  assert.equal(r2.improvedDrift, true);
+  assert.equal(r2.bestTime, 42.35);
+  assert.equal(r2.bestDrift, 12650);
+  assert.equal(r2.store.AKINA.AE86.weather, 'DRY');
+
+  // Invalid run does not corrupt store
+  const invalid = recordLocalPersonalBest(r2.store, {
+    courseId: 'AKINA', carKey: 'AE86', time: 0.1, driftScore: 99999, weather: 'DRY'
+  });
+  assert.equal(invalid.improvedTime, false);
+  assert.equal(invalid.store.AKINA.AE86.bestTime, 42.35);
+
+  // Signed-out effective stats read from localStore even when online entries are empty
+  const signedOutStats = getEffectivePersonalCourseStats({
+    onlineEntries: [],
+    localStore: r2.store,
+    courseId: 'AKINA',
+    carKey: 'AE86',
+    currentUid: null
+  });
+  assert.equal(signedOutStats.bestTime, 42.35);
+  assert.equal(signedOutStats.bestScore, 12650);
+
+  // Signed-in effective stats take the fastest across local & online
+  const onlineEntries = [
+    sanitizeOnlineEntry({
+      ownerId: 'uid_1', courseId: 'AKINA', carKey: 'AE86', driverName: 'TAKUMI',
+      time: 40.12, driftScore: 9000, weather: 'DRY', isPublic: true
+    })
+  ];
+  const mergedStats = getEffectivePersonalCourseStats({
+    onlineEntries,
+    localStore: r2.store,
+    courseId: 'AKINA',
+    carKey: 'AE86',
+    currentUid: 'uid_1'
+  });
+  assert.equal(mergedStats.bestTime, 40.12);
+  assert.equal(mergedStats.bestScore, 12650);
+});
+
+test('formatAuthError returns clear actionable messages for popup and domain errors', () => {
+  assert.match(formatAuthError({ code: 'auth/popup-blocked' }), /popup was blocked/i);
+  assert.match(formatAuthError({ code: 'auth/popup-closed-by-user' }), /closed before finishing/i);
+  assert.match(formatAuthError({ code: 'auth/unauthorized-domain' }, 'example.test'), /example\.test/);
+  assert.match(formatAuthError(new Error('unknown')), /saved locally/i);
 });
 
 test('computeGhostDelta remains accurate after ghost crosses finish line', () => {

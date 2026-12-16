@@ -5,11 +5,17 @@ export default defineConfig({
     port: 3000,
     host: '0.0.0.0',
     hmr: false,
-    allowedHosts: true
+    allowedHosts: true,
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin-allow-popups'
+    }
   },
   preview: {
     port: 3000,
     host: '0.0.0.0',
-    allowedHosts: true
+    allowedHosts: true,
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin-allow-popups'
+    }
   }
 });
