@@ -21,7 +21,7 @@
         "carKey": {
           "type": "string",
           "description": "Vehicle chassis identifier.",
-          "enum": ["AE86", "RX7", "GTR", "F1", "ZXRR"],
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
           "maxLength": 10
         },
         "driverName": {
@@ -73,6 +73,85 @@
         "updatedAt"
       ]
     },
+    "CourseGhost": {
+      "title": "CourseGhost",
+      "description": "Compact #1 World Record ghost replay trajectory for a specific course and vehicle class.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the #1 World Record holder.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Course identifier.",
+          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
+          "maxLength": 20
+        },
+        "carKey": {
+          "type": "string",
+          "description": "Vehicle chassis identifier.",
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
+          "maxLength": 10
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Public racing callsign of the #1 holder.",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$"
+        },
+        "time": {
+          "type": "number",
+          "description": "World Record completion time in seconds."
+        },
+        "weather": {
+          "type": "string",
+          "description": "Surface weather condition during the WR run.",
+          "enum": ["DRY", "RAIN"],
+          "maxLength": 4
+        },
+        "stride": {
+          "type": "number",
+          "description": "Physics ticks per ghost frame sample."
+        },
+        "frameCount": {
+          "type": "number",
+          "description": "Total number of sampled ghost frames."
+        },
+        "ghostData": {
+          "type": "string",
+          "description": "Compact quantized JSON string of [x, y, angle, drift, s] frames.",
+          "minLength": 2,
+          "maxLength": 120000
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Explicit public visibility flag for WR ghost reads."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this WR ghost was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "courseId",
+        "carKey",
+        "driverName",
+        "time",
+        "weather",
+        "stride",
+        "frameCount",
+        "ghostData",
+        "isPublic",
+        "updatedAt"
+      ]
+    },
     "AdminRole": {
       "title": "AdminRole",
       "description": "Admin UID marker document for online leaderboard moderation.",
@@ -93,6 +172,12 @@
         "$ref": "#/entities/LeaderboardEntry"
       },
       "description": "Public Time-Attack per-car leaderboard entries keyed as {ownerId}_{courseId}_{carKey}."
+    },
+    "/courseGhosts/{ghostId}": {
+      "schema": {
+        "$ref": "#/entities/CourseGhost"
+      },
+      "description": "Public #1 World Record ghost trajectories keyed as {courseId}_{carKey}."
     },
     "/admins/{adminUid}": {
       "schema": {

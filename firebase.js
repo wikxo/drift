@@ -32,13 +32,19 @@ import firebaseConfig from './firebase-applet-config.json';
 import {
   VALID_CARS,
   buildEntryDocId,
+  buildCourseGhostDocId,
+  sanitizeDriverName,
   sanitizeOnlineEntry,
   validateOnlinePayload,
-  mergePersonalBest
+  mergePersonalBest,
+  encodeCompactGhost,
+  decodeCompactGhost,
+  validateCourseGhostPayload
 } from './leaderboard.js';
 
 export const ADMIN_EMAIL = 'ekulhuang@gmail.com';
 export const LEADERBOARD_COLLECTION = 'leaderboardEntries';
+export const COURSE_GHOSTS_COLLECTION = 'courseGhosts';
 
 export const OperationType = Object.freeze({
   CREATE: 'create',
@@ -265,6 +271,118 @@ export async function deleteUserCourseEntries(user, courseId, carKeys = VALID_CA
   return deleted;
 }
 
+export async function fetchCourseWorldRecordGhost(courseId, carKey) {
+  const ghostId = buildCourseGhostDocId(courseId, carKey);
+  const docPath = `${COURSE_GHOSTS_COLLECTION}/${ghostId}`;
+  const docRef = doc(db, COURSE_GHOSTS_COLLECTION, ghostId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (!data || data.isPublic !== true) return null;
+    const frames = decodeCompactGhost(data.ghostData);
+    if (!frames || frames.length < 2) return null;
+    const time = Number(data.time);
+    const stride = Math.round(Number(data.stride));
+    if (!Number.isFinite(time) || time <= 0.5 || !Number.isInteger(stride) || stride < 2) return null;
+    return {
+      id: snap.id,
+      ownerId: typeof data.ownerId === 'string' ? data.ownerId : null,
+      courseId,
+      carKey,
+      driverName: sanitizeDriverName(data.driverName, 'WR'),
+      time: Math.round(time * 1000) / 1000,
+      weather: data.weather === 'RAIN' ? 'RAIN' : 'DRY',
+      stride,
+      frames
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+    return null;
+  }
+}
+
+export async function uploadCourseWorldRecordGhost({
+  user,
+  courseId,
+  carKey,
+  driverName,
+  time,
+  weather,
+  ghostFrames,
+  sourceStride = 2
+}) {
+  if (!user || !user.uid || user.emailVerified !== true) return { uploaded: false, reason: 'unauthenticated' };
+  const encoded = encodeCompactGhost(ghostFrames, sourceStride);
+  if (!encoded) return { uploaded: false, reason: 'no_frames' };
+
+  const cleanTime = Math.round(Number(time) * 1000) / 1000;
+  const cleanDriver = sanitizeDriverName(driverName, 'DRIVER');
+  const cleanWeather = weather === 'RAIN' ? 'RAIN' : 'DRY';
+
+  const payload = {
+    ownerId: user.uid,
+    courseId,
+    carKey,
+    driverName: cleanDriver,
+    time: cleanTime,
+    weather: cleanWeather,
+    stride: encoded.stride,
+    frameCount: encoded.frameCount,
+    ghostData: encoded.ghostData,
+    isPublic: true
+  };
+  const check = validateCourseGhostPayload(payload);
+  if (!check.valid) return { uploaded: false, reason: check.reason };
+
+  const ghostId = buildCourseGhostDocId(courseId, carKey);
+  const docPath = `${COURSE_GHOSTS_COLLECTION}/${ghostId}`;
+  const docRef = doc(db, COURSE_GHOSTS_COLLECTION, ghostId);
+
+  let existing = null;
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) existing = snap.data();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (existing) {
+    const existingTime = Number(existing.time);
+    const isFaster = Number.isFinite(existingTime) ? cleanTime < existingTime : true;
+    const isOwnSameOrFaster = existing.ownerId === user.uid && (!Number.isFinite(existingTime) || cleanTime <= existingTime);
+    if (!isFaster && !isOwnSameOrFaster) {
+      return { uploaded: false, reason: 'not_world_record', wrTime: existingTime };
+    }
+    try {
+      await updateDoc(docRef, {
+        ownerId: user.uid,
+        driverName: cleanDriver,
+        time: cleanTime,
+        weather: cleanWeather,
+        stride: encoded.stride,
+        frameCount: encoded.frameCount,
+        ghostData: encoded.ghostData,
+        updatedAt: serverTimestamp()
+      });
+      return { uploaded: true, isNewWorldRecord: true, ghostId };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
+      await setDoc(docRef, {
+        ...payload,
+        updatedAt: serverTimestamp()
+      });
+      return { uploaded: true, isNewWorldRecord: true, ghostId };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+  }
+  return { uploaded: false, reason: 'unknown' };
+}
+
 export async function adminResetCourseLeaderboard(courseId) {
   const path = LEADERBOARD_COLLECTION;
   const q = query(
@@ -280,13 +398,33 @@ export async function adminResetCourseLeaderboard(courseId) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 
-  if (!snap || snap.empty) return 0;
   const batch = writeBatch(db);
-  snap.forEach((docSnap) => batch.delete(docSnap.ref));
+  let count = 0;
+  if (snap && !snap.empty) {
+    snap.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+      count++;
+    });
+  }
+
+  // Also clear any World Record ghosts stored for this course
+  for (const carKey of VALID_CARS) {
+    const ghostId = buildCourseGhostDocId(courseId, carKey);
+    const gRef = doc(db, COURSE_GHOSTS_COLLECTION, ghostId);
+    try {
+      const gSnap = await getDoc(gRef);
+      if (gSnap.exists()) {
+        batch.delete(gRef);
+        count++;
+      }
+    } catch {}
+  }
+
+  if (count === 0) return 0;
   try {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
-  return snap.size;
+  return count;
 }

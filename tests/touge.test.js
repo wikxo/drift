@@ -17,10 +17,18 @@ import {
   getCarClassSummary,
   getPersonalCourseStats,
   computeGhostDelta,
-  clampStartBarricadePos
+  clampStartBarricadePos,
+  buildCourseGhostDocId,
+  encodeCompactGhost,
+  decodeCompactGhost,
+  validateCourseGhostPayload,
+  UNLIMITED_PHASES,
+  computeUnlimitedAtmosphere,
+  sampleReplayFrame,
+  computeReplayCamera
 } from '../leaderboard.js';
 
-const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
+const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
 
 test('all 6 courses build cleanly with valid geometry and no folds', () => {
   assert.equal(COURSE_ORDER.length, 6);
@@ -91,16 +99,19 @@ test('online leaderboard queries rank, filter by car/player, and start clean wit
 
   // Per-car summary
   const summary = getCarClassSummary(entries, CAR_ORDER, 'uid_takumi');
-  assert.equal(summary.length, 5);
+  assert.equal(summary.length, 6);
   assert.equal(summary.find((s) => s.carKey === 'F1').isMyLeader, true);
   assert.equal(summary.find((s) => s.carKey === 'GTR').bestTime, null);
-  assert.equal(summary.find((s) => s.carKey === 'GTR').entryCount, 0);
+  assert.equal(summary.find((s) => s.carKey === 'QUATTRO').entryCount, 0);
 
   // Personal stats per car
   const f1Stats = getPersonalCourseStats(entries, 'F1', 'uid_takumi');
   assert.equal(f1Stats.bestTime, 11.05);
   assert.equal(formatTime(f1Stats.bestTime), '00:11.05');
   assert.ok(CAR_META.ZXRR);
+  assert.ok(CAR_META.QUATTRO);
+  assert.equal(CAR_META.QUATTRO.short, 'S1');
+  assert.equal(CAR_META.QUATTRO.name, 'QUATTRO S1');
 });
 
 test('driver callsign sanitization strips emails and unsafe characters and payload validation matches rules', () => {
@@ -264,3 +275,93 @@ test('clampStartBarricadePos stops reverse cleanly without oscillating backward'
   assert.equal(carState.y, nodes[4].y);
   assert.equal(carState.vy, 0);
 });
+
+test('compact WR ghost codec encodes, downsamples, decodes, and validates cleanly', () => {
+  assert.equal(buildCourseGhostDocId('AKINA', 'QUATTRO'), 'AKINA_QUATTRO');
+
+  const rawFrames = [];
+  for (let i = 0; i < 40; i++) {
+    rawFrames.push([i * 12.4, -i * 25.8, -1.57 + i * 0.01, i * 0.05, i * 28.5]);
+  }
+  const encoded = encodeCompactGhost(rawFrames, 2, 1600);
+  assert.ok(encoded);
+  assert.ok(encoded.frameCount >= 2);
+  assert.ok(encoded.ghostData.length > 10 && encoded.ghostData.length < 120000);
+
+  const decoded = decodeCompactGhost(encoded.ghostData);
+  assert.equal(decoded.length, encoded.frameCount);
+  assert.ok(Math.abs(decoded[0][0] - rawFrames[0][0]) <= 1);
+  assert.ok(Math.abs(decoded[decoded.length - 1][4] - rawFrames[rawFrames.length - 1][4]) <= 1);
+
+  const valid = validateCourseGhostPayload({
+    ownerId: 'uid_wr',
+    courseId: 'AKINA',
+    carKey: 'QUATTRO',
+    driverName: 'MICHELE',
+    time: 16.42,
+    weather: 'RAIN',
+    stride: encoded.stride,
+    frameCount: encoded.frameCount,
+    ghostData: encoded.ghostData,
+    isPublic: true
+  });
+  assert.equal(valid.valid, true);
+
+  // Reject invalid carKey or missing ghostData
+  assert.equal(validateCourseGhostPayload({
+    ownerId: 'uid_wr',
+    courseId: 'AKINA',
+    carKey: 'INVALID',
+    driverName: 'MICHELE',
+    time: 16.42,
+    weather: 'RAIN',
+    stride: 2,
+    frameCount: 10,
+    ghostData: encoded.ghostData,
+    isPublic: true
+  }).valid, false);
+});
+
+test('Unlimited Shuffle dynamic atmosphere smoothly cycles through Dusk, Night, Rain, Fog, and Dawn', () => {
+  assert.equal(UNLIMITED_PHASES.length, 5);
+  const dusk = computeUnlimitedAtmosphere(0.2, 3);
+  const night = computeUnlimitedAtmosphere(3.2, 3);
+  const rain = computeUnlimitedAtmosphere(6.2, 3);
+  const fog = computeUnlimitedAtmosphere(9.2, 3);
+  const dawn = computeUnlimitedAtmosphere(12.2, 3);
+  const wrapDusk = computeUnlimitedAtmosphere(15.2, 3);
+
+  assert.equal(dusk.phaseId, 'DUSK');
+  assert.equal(night.phaseId, 'NIGHT');
+  assert.equal(rain.phaseId, 'RAIN');
+  assert.ok(rain.rainIntensity > 0.9 && rain.gripFactor < 0.85);
+  assert.equal(fog.phaseId, 'FOG');
+  assert.ok(fog.fogDensity > 0.65);
+  assert.equal(dawn.phaseId, 'DAWN');
+  assert.equal(wrapDusk.phaseId, 'DUSK');
+
+  // Mid-transition between Night and Rain blends smoothly
+  const transition = computeUnlimitedAtmosphere(5.4, 3);
+  assert.ok(transition.blend > 0 && transition.blend < 1);
+  assert.ok(transition.rainIntensity > 0 && transition.rainIntensity < 1);
+});
+
+test('Instant Replay sampler and TV Zoom / Chase camera director interpolate smoothly', () => {
+  const frames = [
+    { t: 0.0, x: 0, y: 0, vx: 0, vy: -400, angle: -Math.PI / 2, roll: 0, lean: 0, wheelie: 0, rotorGlow: 0, speed: 400, rpmNorm: 0.5, gear: 2, braking: false, isDrifting: false, inGutter: false, nodeIdx: 10, tickCount: 0, sectorProgress: 0 },
+    { t: 1.0, x: 20, y: -400, vx: 60, vy: -500, angle: -1.35, roll: 0.4, lean: 0.2, wheelie: 0, rotorGlow: 0.6, speed: 500, rpmNorm: 0.8, gear: 3, braking: true, isDrifting: true, inGutter: false, nodeIdx: 26, tickCount: 120, sectorProgress: 1.5 }
+  ];
+
+  const mid = sampleReplayFrame(frames, 0.5);
+  assert.ok(Math.abs(mid.x - 10) < 0.01);
+  assert.ok(Math.abs(mid.y + 200) < 0.01);
+  assert.equal(mid.nodeIdx, 18);
+  assert.equal(mid.tickCount, 60);
+
+  const tvCam = computeReplayCamera(mid, frames[1], 'TV', null, 1 / 60);
+  const chaseCam = computeReplayCamera(mid, frames[1], 'CHASE', null, 1 / 60);
+  assert.ok(Number.isFinite(tvCam.x) && Number.isFinite(tvCam.zoom));
+  assert.ok(tvCam.zoom > 0.7 && tvCam.zoom <= 1.45);
+  assert.ok(Number.isFinite(chaseCam.x) && Number.isFinite(chaseCam.zoom));
+});
+

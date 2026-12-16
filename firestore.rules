@@ -43,7 +43,7 @@ service cloud.firestore {
     function isValidCarKey(carKey) {
       return carKey is string
         && carKey.size() <= 10
-        && carKey in ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
+        && carKey in ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
     }
 
     function isValidWeather(weather) {
@@ -103,6 +103,57 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCourseGhost(data, ghostId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'courseId',
+          'carKey',
+          'driverName',
+          'time',
+          'weather',
+          'stride',
+          'frameCount',
+          'ghostData',
+          'isPublic',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'courseId',
+          'carKey',
+          'driverName',
+          'time',
+          'weather',
+          'stride',
+          'frameCount',
+          'ghostData',
+          'isPublic',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidCourseId(data.courseId)
+        && isValidCarKey(data.carKey)
+        && ghostId == (data.courseId + '_' + data.carKey)
+        && isValidDriverName(data.driverName)
+        && (data.time is int || data.time is float)
+        && data.time > 0.5
+        && data.time <= 3600
+        && isValidWeather(data.weather)
+        && data.stride is int
+        && data.stride >= 2
+        && data.stride <= 24
+        && data.frameCount is int
+        && data.frameCount >= 2
+        && data.frameCount <= 4000
+        && data.ghostData is string
+        && data.ghostData.size() >= 2
+        && data.ghostData.size() <= 120000
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.updatedAt is timestamp;
+    }
+
     match /leaderboardEntries/{entryId} {
       // Public non-PII online Time-Attack standings; also allow a signed-in user to check
       // whether their own {uid}_{course}_{car} doc exists before creating it (resource == null)
@@ -141,6 +192,47 @@ service cloud.firestore {
       // Owner can delete their own entry; verified admin can moderate/reset leaderboard
       allow delete: if isVerifiedUser()
         && isValidId(entryId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /courseGhosts/{ghostId} {
+      // Public #1 World Record ghosts; allow existence check when no WR ghost is uploaded yet
+      allow get: if isValidId(ghostId) && (
+        resource == null || existing().isPublic == true
+      );
+      allow list: if existing().isPublic == true;
+
+      // Verified signed-in player with a matching leaderboard record can upload the initial WR ghost
+      allow create: if isVerifiedUser()
+        && isValidId(ghostId)
+        && isValidCourseGhost(incoming(), ghostId)
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/leaderboardEntries/$(request.auth.uid + '_' + incoming().courseId + '_' + incoming().carKey));
+
+      // Faster verified driver (or current WR owner updating their own WR) can replace the WR ghost
+      allow update: if isVerifiedUser()
+        && isValidId(ghostId)
+        && isValidCourseGhost(incoming(), ghostId)
+        && incoming().courseId == existing().courseId
+        && incoming().carKey == existing().carKey
+        && incoming().isPublic == existing().isPublic
+        && incoming().updatedAt == request.time
+        && (incoming().time < existing().time || existing().ownerId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerId',
+          'driverName',
+          'time',
+          'weather',
+          'stride',
+          'frameCount',
+          'ghostData',
+          'updatedAt'
+        ])
+        && existsAfter(/databases/$(database)/documents/leaderboardEntries/$(request.auth.uid + '_' + incoming().courseId + '_' + incoming().carKey));
+
+      // Current WR owner or verified admin can remove a course ghost
+      allow delete: if isVerifiedUser()
+        && isValidId(ghostId)
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
 

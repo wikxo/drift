@@ -20,12 +20,13 @@
     <div class="hud-top">
       <div class="telemetry-card" id="telemetryCard">
         <div class="mode-badge" id="hudModeName">MT. AKINA &middot; AE86</div>
+        <div class="hud-atmo hidden" id="hudAtmosphere">Dusk</div>
         <div class="stat-primary-row">
           <span class="stat-label" id="lblPrimary">Run Time</span>
           <span class="stat-val highlight" id="valPrimary">00:00.00</span>
         </div>
         <div class="stat-row" id="deltaRow" style="display: none;">
-          <span class="stat-label">Ghost Delta</span>
+          <span class="stat-label" id="lblDelta">Ghost Delta</span>
           <span class="stat-val" id="valDelta">+0.00s</span>
         </div>
         <div class="stat-subgrid">
@@ -130,6 +131,7 @@
             <div class="res-details" id="resDetails"></div>
           </div>
           <div class="res-actions">
+            <button type="button" class="res-replay-btn hidden" id="btnWatchReplay">Watch Replay</button>
             <button type="button" class="res-signin-btn hidden" id="btnResultSignIn">Sign In to Post Online</button>
             <button type="button" class="res-board-btn" id="btnResultBoard">View Standings</button>
           </div>
@@ -144,7 +146,7 @@
             <div class="mc-tag" id="taCardTag">Mt. Akina &middot; AE86 Ghost</div>
             <div class="mc-title">TIME-ATTACK</div>
             <div class="mc-body">
-              Race iconic Touge &amp; GP courses against your car&rsquo;s cyan Ghost with live split deltas, local personal bests, and global online rankings.
+              Race iconic Touge &amp; GP courses against your PB and #1 World Record Ghosts with live split deltas, local bests, and online rankings.
             </div>
             <div class="mc-record">
               <span><span id="ovCarBestLbl">AE86 Best</span> <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
@@ -156,7 +158,7 @@
             <div class="mc-tag">Procedural Sudden-Death</div>
             <div class="mc-title">UNLIMITED SHUFFLE</div>
             <div class="mc-body">
-              Endless chained mountain sectors streamed ahead as the road narrows and tightens. Heavy barrier impacts end the run.
+              Endless chained mountain sectors with dynamic Dusk-to-Dawn weather shifts (Rain, Fog, Night). Heavy barrier impacts end the run.
             </div>
             <div class="mc-record">
               <span>High Score <strong id="ovHighScore" class="cyan-txt">0</strong></span>
@@ -198,7 +200,7 @@
 
         <!-- GARAGE SELECTOR -->
         <div class="setup-block">
-          <div class="setup-label"><span>Chassis Spec</span><span class="label-hint">Keys 1&ndash;5</span></div>
+          <div class="setup-label"><span>Chassis Spec</span><span class="label-hint">Keys 1&ndash;6</span></div>
           <div class="car-grid" id="carGrid">
             <button type="button" class="setup-pill active" id="btnCarAE86" data-car="AE86">
               <strong><span class="cat-dot dot-ae86" aria-hidden="true"></span>AE86 Trueno</strong>
@@ -212,6 +214,10 @@
               <strong><span class="cat-dot dot-gtr" aria-hidden="true"></span>GT-R R32</strong>
               <span>AWD Grip &middot; Speed</span>
             </button>
+            <button type="button" class="setup-pill quattro-pill" id="btnCarQUATTRO" data-car="QUATTRO">
+              <strong><span class="cat-dot dot-quattro" aria-hidden="true"></span>Quattro S1</strong>
+              <span>Group B &middot; Wet Grip</span>
+            </button>
             <button type="button" class="setup-pill f1-pill" id="btnCarF1" data-car="F1">
               <strong><span class="cat-dot dot-f1" aria-hidden="true"></span>F1-V10 Troll</strong>
               <span>350 km/h &middot; Aero</span>
@@ -224,10 +230,10 @@
           <div class="spec-summary" id="carSpecSummary">184 km/h Top Speed &middot; High Grip &middot; Balanced Drift &middot; 5-Speed</div>
         </div>
 
-        <!-- WEATHER & PACE NOTES -->
+        <!-- SURFACE, PACE NOTES & GHOSTS -->
         <div class="setup-row">
-          <div class="setup-group small-group">
-            <div class="setup-label"><span>Surface</span><span class="label-hint">Key T</span></div>
+          <div class="setup-group small-group" id="surfaceGroup">
+            <div class="setup-label"><span>Surface</span><span class="label-hint" id="surfaceLabelHint">Key T</span></div>
             <div class="two-grid">
               <button type="button" class="setup-pill active" id="btnWeatherDry">
                 <strong>Dry</strong>
@@ -250,6 +256,20 @@
               <button type="button" class="setup-pill" id="btnPaceOff">
                 <strong>Off</strong>
                 <span>Clean HUD</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="setup-group small-group" id="ghostGroup">
+            <div class="setup-label"><span>Ghosts</span><span class="label-hint" id="ghostLabelHint">Time-Attack</span></div>
+            <div class="two-grid">
+              <button type="button" class="setup-pill active-pb" id="btnGhostPB" aria-pressed="true">
+                <strong>PB Ghost</strong>
+                <span>Cyan &middot; Yours</span>
+              </button>
+              <button type="button" class="setup-pill active-wr" id="btnGhostWR" aria-pressed="true">
+                <strong>WR Ghost</strong>
+                <span>Gold &middot; #1</span>
               </button>
             </div>
           </div>
@@ -324,6 +344,41 @@
           <div><strong>Space</strong> Handbrake &nbsp;&middot;&nbsp; <strong>R</strong> Retry &nbsp;&middot;&nbsp; <strong>L</strong> Board &nbsp;&middot;&nbsp; <strong>T</strong> Rain</div>
         </div>
         <button type="button" class="start-btn" id="btnStartRun" data-start="true">Launch Run [Enter]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INSTANT REPLAY TRANSPORT BAR -->
+  <div id="replayBar" class="replay-bar hidden" role="region" aria-label="Instant Replay Controls">
+    <div class="replay-top">
+      <div class="replay-title-group">
+        <span class="replay-kicker">INSTANT REPLAY</span>
+        <span class="replay-meta" id="replayMeta">MT. AKINA &middot; AE86</span>
+      </div>
+      <div class="replay-time-readout">
+        <span id="replayTime">00:00.00</span>
+        <span class="replay-time-sep">/</span>
+        <span id="replayDuration">00:00.00</span>
+      </div>
+    </div>
+
+    <div class="replay-scrub-row">
+      <input type="range" id="replayScrub" class="replay-scrub" min="0" max="1000" value="0" aria-label="Replay timeline scrubber">
+    </div>
+
+    <div class="replay-controls">
+      <div class="replay-controls-left">
+        <button type="button" class="replay-btn replay-btn-primary" id="btnReplayPlay">Pause</button>
+        <div class="replay-speed-group" role="group" aria-label="Replay playback speed">
+          <button type="button" class="replay-speed-btn" data-replay-speed="0.25">0.25x</button>
+          <button type="button" class="replay-speed-btn" data-replay-speed="0.5">0.5x</button>
+          <button type="button" class="replay-speed-btn active" data-replay-speed="1">1x</button>
+          <button type="button" class="replay-speed-btn" data-replay-speed="2">2x</button>
+        </div>
+      </div>
+      <div class="replay-controls-right">
+        <button type="button" class="replay-btn" id="btnReplayCam">Cam: TV Zoom</button>
+        <button type="button" class="replay-btn replay-btn-close" id="btnReplayClose">Close [Esc]</button>
       </div>
     </div>
   </div>

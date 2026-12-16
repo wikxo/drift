@@ -109,11 +109,14 @@ export class TougeAudio {
       return this.muted;
     }
 
-    update(rpmNorm, throttle, slipIntensity, active, isRain = false, pitchScale = 1.0) {
+    update(rpmNorm, throttle, slipIntensity, active, rainInput = false, pitchScale = 1.0, isRally = false) {
       if (!this.initialized || !this.ctx) return;
       const t = this.ctx.currentTime;
 
-      this.rainGain.gain.setTargetAtTime(isRain ? 0.045 : 0, t, 0.15);
+      const rainLevel = typeof rainInput === 'number'
+        ? Math.max(0, Math.min(1, rainInput))
+        : (rainInput ? 1 : 0);
+      this.rainGain.gain.setTargetAtTime(rainLevel * 0.048, t, 0.15);
 
       if (!active) {
         this.engineGain.gain.setTargetAtTime(0, t, 0.08);
@@ -123,19 +126,65 @@ export class TougeAudio {
 
       const baseFreq = (46 + rpmNorm * 146) * pitchScale;
       this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.025);
-      const harmRatio = pitchScale > 1.5 ? 1.498 : 0.502;
+      // Group B inline-5 warble (1.252) vs high-rev V10/MotoGP vs inline-4/6
+      const harmRatio = isRally ? 1.252 : (pitchScale > 1.5 ? 1.498 : 0.502);
       this.engineOsc2.frequency.setTargetAtTime(baseFreq * harmRatio, t, 0.025);
 
-      const cutoff = (240 + rpmNorm * 950 + (throttle > 0 ? 370 : 0)) * (pitchScale > 1.5 ? 1.85 : 1.0);
+      const cutoff = (240 + rpmNorm * 950 + (throttle > 0 ? 370 : 0)) * (pitchScale > 1.5 ? 1.85 : (isRally ? 1.18 : 1.0));
       this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.035);
       const engVol = (0.15 + (throttle > 0 ? 0.10 : 0.02) + rpmNorm * 0.06) * (pitchScale > 1.5 ? 0.85 : 1.0);
       this.engineGain.gain.setTargetAtTime(engVol, t, 0.04);
 
       const slip = Math.min(1, Math.max(0, slipIntensity));
-      const screechFreq = isRain ? (820 + slip * 260) : (1060 + slip * 410);
-      const screechVol = isRain ? (slip * 0.14) : (slip * 0.21);
+      const screechFreq = (1060 - rainLevel * 240) + slip * (410 - rainLevel * 150);
+      const screechVol = slip * (0.21 - rainLevel * 0.07);
       this.screechFilter.frequency.setTargetAtTime(screechFreq, t, 0.04);
       this.screechGain.gain.setTargetAtTime(screechVol, t, 0.035);
+    }
+
+    playTurboFlutter(intensity = 1.0) {
+      if (!this.initialized || !this.ctx || this.muted || !this.noiseBuf) return;
+      const t = this.ctx.currentTime;
+      const clamped = Math.max(0.4, Math.min(1.2, intensity));
+      const pulses = 5;
+
+      // Iconic Group B wastegate compressor surge ("stutututu")
+      for (let i = 0; i < pulses; i++) {
+        const start = t + i * 0.046;
+        const decay = Math.pow(0.74, i);
+        const freq = 2150 - i * 185;
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const flt = this.ctx.createBiquadFilter();
+        flt.type = 'bandpass';
+        flt.frequency.setValueAtTime(freq, start);
+        flt.frequency.exponentialRampToValueAtTime(freq * 0.72, start + 0.04);
+        flt.Q.value = 9.5;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.24 * clamped * decay, start + 0.009);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.042);
+
+        src.connect(flt);
+        flt.connect(g);
+        g.connect(this.master);
+        src.start(start, (i * 0.17) % 1.2, 0.048);
+
+        // Subtle metallic chirp overtone
+        const chirp = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        chirp.type = 'sine';
+        chirp.frequency.setValueAtTime(freq * 0.92, start);
+        chirp.frequency.exponentialRampToValueAtTime(freq * 0.65, start + 0.038);
+        cg.gain.setValueAtTime(0.055 * clamped * decay, start);
+        cg.gain.exponentialRampToValueAtTime(0.001, start + 0.04);
+        chirp.connect(cg);
+        cg.connect(this.master);
+        chirp.start(start);
+        chirp.stop(start + 0.044);
+      }
     }
 
     playBackfire() {
