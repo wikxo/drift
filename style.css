@@ -594,6 +594,30 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.res-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.res-signin-btn {
+  background: var(--amber);
+  border: 1px solid var(--amber);
+  color: #050810;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  padding: 5px 11px;
+  cursor: pointer;
+}
+
+.res-signin-btn:hover {
+  background: #fff;
+  border-color: #fff;
+}
+
 .res-board-btn {
   background: rgba(0, 240, 255, 0.14);
   border: 1px solid var(--cyan);
@@ -837,6 +861,102 @@ html, body {
 /* TIME-ATTACK LEADERBOARD PANEL */
 .lb-panel {
   margin-bottom: 12px;
+}
+
+.lb-auth-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: rgba(0, 240, 255, 0.06);
+  border: 1px solid rgba(0, 240, 255, 0.22);
+  padding: 7px 10px;
+  margin-bottom: 9px;
+}
+
+.lb-auth-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-main);
+}
+
+.lb-live-tag {
+  background: rgba(55, 227, 123, 0.18);
+  border: 1px solid rgba(55, 227, 123, 0.5);
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+  padding: 2px 6px;
+}
+
+.callsign-label {
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 1.2px;
+}
+
+.callsign-input {
+  background: rgba(6, 9, 17, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  width: 150px;
+  user-select: text;
+}
+
+.callsign-input:focus {
+  outline: none;
+  border-color: var(--cyan);
+}
+
+.lb-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lb-auth-btn {
+  background: var(--amber);
+  border: 1px solid var(--amber);
+  color: #060911;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  padding: 5px 11px;
+  cursor: pointer;
+}
+
+.lb-auth-btn:hover {
+  background: #fff;
+  border-color: #fff;
+}
+
+.lb-signout-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.lb-signout-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .lb-course-bar {
@@ -1105,6 +1225,12 @@ html, body {
   background: rgba(55, 227, 123, 0.18);
   color: var(--green);
   border: 1px solid rgba(55, 227, 123, 0.45);
+}
+
+.tag-wr {
+  background: rgba(255, 212, 59, 0.18);
+  color: #ffd43b;
+  border: 1px solid rgba(255, 212, 59, 0.5);
 }
 
 .tag-new {

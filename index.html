@@ -108,13 +108,13 @@
         <div class="modal-tabs" role="tablist" aria-label="Menu views">
           <button type="button" class="modal-tab active" id="tabSetup" role="tab" aria-selected="true" aria-controls="panelSetup">RACE SETUP</button>
           <button type="button" class="modal-tab" id="tabLeaderboard" role="tab" aria-selected="false" aria-controls="panelLeaderboard">
-            LEADERBOARD <span class="tab-badge" id="lbTabBadge">5</span>
+            ONLINE BOARD <span class="tab-badge" id="lbTabBadge">0</span>
           </button>
         </div>
       </div>
 
       <div class="title-desc" id="ovDesc">
-        Attack legendary Initial D mountain passes, the N&uuml;rburgring Nordschleife, or F1 Grand Prix circuits and battle for per-car Time-Attack leaderboard records.
+        Attack legendary Initial D mountain passes, the N&uuml;rburgring Nordschleife, or F1 Grand Prix circuits and compete on the live online per-car Time-Attack leaderboard.
       </div>
 
       <div class="result-banner" id="resultBanner">
@@ -123,7 +123,10 @@
             <div class="res-headline" id="resHeadline">RUN COMPLETE!</div>
             <div class="res-details" id="resDetails"></div>
           </div>
-          <button type="button" class="res-board-btn" id="btnResultBoard">VIEW LEADERBOARD</button>
+          <div class="res-actions">
+            <button type="button" class="res-signin-btn hidden" id="btnResultSignIn">SIGN IN TO POST TIME</button>
+            <button type="button" class="res-board-btn" id="btnResultBoard">VIEW LEADERBOARD</button>
+          </div>
         </div>
       </div>
 
@@ -134,7 +137,7 @@
             <div class="mc-tag" id="taCardTag">MODE A // MT. AKINA + GHOST</div>
             <div class="mc-title">TIME-ATTACK</div>
             <div class="mc-body">
-              Race iconic Touge &amp; GP courses against your car's cyan Ghost with live split deltas and a multi-car leaderboard.
+              Race iconic Touge &amp; GP courses against your car's cyan Ghost with live split deltas and a global per-car online leaderboard.
             </div>
             <div class="mc-record">
               <span><span id="ovCarBestLbl">AE86 BEST</span>: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
@@ -246,11 +249,27 @@
         </div>
       </div>
 
-      <!-- TAB 2: TIME-ATTACK PER-CAR LEADERBOARD -->
+      <!-- TAB 2: ONLINE TIME-ATTACK PER-CAR LEADERBOARD -->
       <div id="panelLeaderboard" class="lb-panel hidden" role="tabpanel" aria-labelledby="tabLeaderboard">
+        <div class="lb-auth-bar">
+          <div class="lb-auth-info" id="lbAuthSignedOut">
+            <span class="lb-live-tag">ONLINE</span>
+            <span>SIGN IN WITH GOOGLE TO POST YOUR PER-CAR TIME-ATTACK RECORDS</span>
+          </div>
+          <div class="lb-auth-info hidden" id="lbAuthSignedIn">
+            <span class="lb-live-tag">DRIVER</span>
+            <label class="callsign-label" for="inputCallsign">CALLSIGN</label>
+            <input type="text" id="inputCallsign" class="callsign-input" maxlength="16" autocomplete="off" spellcheck="false" placeholder="DRIVER">
+          </div>
+          <div class="lb-auth-actions">
+            <button type="button" class="lb-auth-btn" id="btnGoogleSignIn">SIGN IN WITH GOOGLE</button>
+            <button type="button" class="lb-signout-btn hidden" id="btnGoogleSignOut">SIGN OUT</button>
+          </div>
+        </div>
+
         <div class="lb-course-bar" id="lbCourseBar" aria-label="Select leaderboard course"></div>
 
-        <div class="lb-section-label">CAR CLASS RECORDS &mdash; <span id="lbActiveCourseName">MT. AKINA</span> <span class="label-hint">[CLICK CAR TO FILTER]</span></div>
+        <div class="lb-section-label">CAR CLASS RECORDS &mdash; <span id="lbActiveCourseName">MT. AKINA</span> <span class="label-hint">[LIVE ONLINE // CLICK CAR TO FILTER]</span></div>
         <div class="lb-car-summary" id="lbCarSummary"></div>
 
         <div class="lb-toolbar">
@@ -261,15 +280,16 @@
               <button type="button" class="lb-chip" id="btnLbSortDrift">DRIFT</button>
             </div>
             <div class="lb-seg-group" role="group" aria-label="Filter driver scope">
-              <button type="button" class="lb-chip active" id="btnLbScopeAll">ALL</button>
-              <button type="button" class="lb-chip" id="btnLbScopePlayer">MY RUNS</button>
+              <button type="button" class="lb-chip active" id="btnLbScopeAll">GLOBAL</button>
+              <button type="button" class="lb-chip" id="btnLbScopePlayer">MY TIMES</button>
             </div>
-            <button type="button" class="lb-clear-btn" id="btnLbClear">CLEAR MY TIMES</button>
+            <button type="button" class="lb-clear-btn hidden" id="btnLbClear">DELETE MY TIMES</button>
+            <button type="button" class="lb-clear-btn hidden" id="btnLbAdminReset">RESET COURSE</button>
           </div>
         </div>
 
         <div class="lb-table-wrap">
-          <table class="lb-table" aria-label="Time-Attack leaderboard">
+          <table class="lb-table" aria-label="Online Time-Attack leaderboard">
             <thead>
               <tr>
                 <th>#</th>
@@ -283,7 +303,7 @@
             <tbody id="lbTableBody"></tbody>
           </table>
           <div class="lb-empty hidden" id="lbEmptyState">
-            NO PERSONAL RUNS ON THIS CIRCUIT YET. LAUNCH TIME-ATTACK TO RECORD YOUR FIRST TIME.
+            NO ONLINE RUNS ON THIS CIRCUIT YET. SIGN IN &amp; LAUNCH TIME-ATTACK TO CLAIM #1.
           </div>
         </div>
       </div>

@@ -7,10 +7,14 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --port=3000 --host=0.0.0.0",
-    "lint": "node --check track.js && node --check leaderboard.js && node --check game.js",
+    "lint": "node --check track.js && node --check leaderboard.js && node --check firebase.js && node --check game.js && eslint firestore.rules",
     "test": "node --test tests/touge.test.js"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.17.0",
+    "firebase": "^13.5.1"
+  },
   "devDependencies": {
     "vite": "^8.4.4"
   }

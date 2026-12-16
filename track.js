@@ -25,9 +25,6 @@ export class TougeAudio {
 
     try {
       this.ctx = new AudioCtx();
-    } catch {
-      return;
-    }
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.40;
       this.master.connect(this.ctx.destination);
@@ -52,8 +49,8 @@ export class TougeAudio {
       this.engineOsc1.start();
       this.engineOsc2.start();
 
-      const bufSize = this.ctx.sampleRate * 2;
-      this.noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const bufSize = Math.max(1, Math.floor((this.ctx.sampleRate || 44100) * 2));
+      this.noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate || 44100);
       const data = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
 
@@ -98,7 +95,11 @@ export class TougeAudio {
       rainSrc.start();
 
       this.initialized = true;
+    } catch {
+      this.ctx = null;
+      this.initialized = false;
     }
+  }
 
     toggleMute() {
       this.muted = !this.muted;

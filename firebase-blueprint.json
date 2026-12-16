@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "A public per-player, per-car personal best Time-Attack record for a specific course.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver who recorded this entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Course identifier.",
+          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
+          "maxLength": 20
+        },
+        "carKey": {
+          "type": "string",
+          "description": "Vehicle chassis identifier.",
+          "enum": ["AE86", "RX7", "GTR", "F1", "ZXRR"],
+          "maxLength": 10
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Public racing callsign (non-PII).",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$"
+        },
+        "time": {
+          "type": "number",
+          "description": "Best Time-Attack completion time in seconds."
+        },
+        "driftScore": {
+          "type": "number",
+          "description": "Best banked drift score on this course with this vehicle."
+        },
+        "weather": {
+          "type": "string",
+          "description": "Surface weather condition during the recorded run.",
+          "enum": ["DRY", "RAIN"],
+          "maxLength": 4
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Explicit public visibility flag for secure leaderboard list queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this per-car record was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this per-car record was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "courseId",
+        "carKey",
+        "driverName",
+        "time",
+        "driftScore",
+        "weather",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Admin UID marker document for online leaderboard moderation.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/leaderboardEntries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public Time-Attack per-car leaderboard entries keyed as {ownerId}_{courseId}_{carKey}."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRole"
+      },
+      "description": "Read-only admin allowlist documents for leaderboard reset privileges."
+    }
+  }
+}

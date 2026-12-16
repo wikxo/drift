@@ -8,19 +8,29 @@ import {
   getCourse
 } from './track.js';
 import {
-  LEADERBOARD_STORAGE_KEY,
+  LEGACY_LEADERBOARD_KEY,
+  ONLINE_RESET_FLAG_KEY,
+  CALLSIGN_STORAGE_KEY,
   CAR_META,
   formatTime,
+  sanitizeDriverName,
   sanitizeGhost,
-  normalizeLeaderboardStore,
-  recordTimeAttackEntry,
   queryLeaderboard,
   getCarClassSummary,
   getPersonalCourseStats,
-  clearCoursePlayerEntries,
   computeGhostDelta,
   clampStartBarricadePos
 } from './leaderboard.js';
+import {
+  isCurrentUserAdmin,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuth,
+  subscribeToCourseLeaderboard,
+  submitOnlineLeaderboardRun,
+  deleteUserCourseEntries,
+  adminResetCourseLeaderboard
+} from './firebase.js';
 
 const FIXED_DT = 1 / 120;
 const GHOST_STRIDE = 2; // 60Hz ghost frames
@@ -170,7 +180,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     gearVal: $('gearVal'), speedVal: $('speedVal'),
     overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
-    btnResultBoard: $('btnResultBoard'),
+    btnResultSignIn: $('btnResultSignIn'), btnResultBoard: $('btnResultBoard'),
     tabSetup: $('tabSetup'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
     panelSetup: $('panelSetup'), panelLeaderboard: $('panelLeaderboard'),
     cardTimeAttack: $('cardTimeAttack'), taCardTag: $('taCardTag'), cardUnlimited: $('cardUnlimited'),
@@ -185,16 +195,19 @@ function getCarGhostStorageKey(courseId, carKey) {
     carSpecSummary: $('carSpecSummary'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
+    lbAuthSignedOut: $('lbAuthSignedOut'), lbAuthSignedIn: $('lbAuthSignedIn'),
+    inputCallsign: $('inputCallsign'), btnGoogleSignIn: $('btnGoogleSignIn'), btnGoogleSignOut: $('btnGoogleSignOut'),
     lbCourseBar: $('lbCourseBar'), lbActiveCourseName: $('lbActiveCourseName'),
     lbCarSummary: $('lbCarSummary'), lbCarFilters: $('lbCarFilters'),
     btnLbSortTime: $('btnLbSortTime'), btnLbSortDrift: $('btnLbSortDrift'),
     btnLbScopeAll: $('btnLbScopeAll'), btnLbScopePlayer: $('btnLbScopePlayer'),
-    btnLbClear: $('btnLbClear'), lbTableBody: $('lbTableBody'), lbEmptyState: $('lbEmptyState'),
+    btnLbClear: $('btnLbClear'), btnLbAdminReset: $('btnLbAdminReset'),
+    lbTableBody: $('lbTableBody'), lbEmptyState: $('lbEmptyState'),
     btnStartRun: $('btnStartRun')
   };
 
   // ==========================================================================
-  // STATE, TIME-ATTACK LEADERBOARD, PER-CAR GHOSTS & TRACK BUFFERS
+  // STATE, ONLINE TIME-ATTACK LEADERBOARD, PER-CAR GHOSTS & TRACK BUFFERS
   // ==========================================================================
   let gameMode = MODE_TA;
   let selectedCourseKey = 'AKINA';
@@ -219,35 +232,67 @@ function getCarGhostStorageKey(courseId, carKey) {
   let latestRunId = null;
   let clearArmed = false;
   let clearArmTimer = null;
+  let adminResetArmed = false;
+  let adminResetTimer = null;
 
-  const leaderboardStore = normalizeLeaderboardStore(loadStorage(LEADERBOARD_STORAGE_KEY, null));
+  let currentUser = null;
+  let authReady = false;
+  let driverCallsign = sanitizeDriverName(loadStorage(CALLSIGN_STORAGE_KEY, ''), 'DRIVER');
+  let pendingOnlineRun = null;
+  let lbSyncError = null;
+  const onlineEntriesByCourse = {};
+  let activeSubCourse = null;
+  let activeSubUnsub = null;
   const carGhostCache = {};
 
-  // One-time migration of legacy per-course Time-Attack records into per-car leaderboard
-  (function migrateLegacyRecords() {
-    let changed = false;
+  // Reset old local Time-Attack leaderboard & legacy local records once for fresh online start
+  (function resetLegacyLocalLeaderboard() {
+    if (loadStorage(ONLINE_RESET_FLAG_KEY, null) === 'done') return;
+    removeStorage(LEGACY_LEADERBOARD_KEY);
     for (const cKey of COURSE_ORDER) {
-      if (leaderboardStore.courses[cKey] && leaderboardStore.courses[cKey].length > 0) continue;
       const legacy = getLegacyCourseStorageKeys(cKey);
-      const oldTime = loadStorage(legacy.bestTime, null);
-      const oldScore = loadStorage(legacy.bestScore, 0);
-      if (typeof oldTime === 'number' && Number.isFinite(oldTime) && oldTime > 0) {
-        recordTimeAttackEntry(leaderboardStore, {
-          courseId: cKey,
-          carKey: 'AE86',
-          time: oldTime,
-          driftScore: Number.isFinite(Number(oldScore)) ? Number(oldScore) : 0,
-          weather: 'DRY'
-        });
-        const oldGhost = sanitizeGhost(loadStorage(legacy.ghost, null));
-        if (oldGhost) {
-          saveStorage(getCarGhostStorageKey(cKey, 'AE86'), oldGhost);
-        }
-        changed = true;
+      removeStorage(legacy.bestTime);
+      removeStorage(legacy.bestScore);
+      removeStorage(legacy.ghost);
+      for (const carKey of CAR_ORDER) {
+        removeStorage(getCarGhostStorageKey(cKey, carKey));
       }
     }
-    if (changed) saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
+    saveStorage(ONLINE_RESET_FLAG_KEY, 'done');
   })();
+
+  function getCourseEntries(courseId) {
+    return onlineEntriesByCourse[courseId] || [];
+  }
+
+  function ensureCourseSubscription(courseId) {
+    if (!courseId || activeSubCourse === courseId) return;
+    if (activeSubUnsub) {
+      activeSubUnsub();
+      activeSubUnsub = null;
+    }
+    activeSubCourse = courseId;
+    lbSyncError = null;
+    activeSubUnsub = subscribeToCourseLeaderboard(
+      courseId,
+      (entries) => {
+        onlineEntriesByCourse[courseId] = entries;
+        lbSyncError = null;
+        if (initialized) {
+          updateHudStaticMode();
+          if (overlayOpen && activeModalTab === 'LEADERBOARD') {
+            renderLeaderboardUI();
+          }
+        }
+      },
+      () => {
+        lbSyncError = 'UNABLE TO REACH ONLINE LEADERBOARD. CHECK CONNECTION.';
+        if (initialized && overlayOpen && activeModalTab === 'LEADERBOARD') {
+          renderLeaderboardUI();
+        }
+      }
+    );
+  }
 
   function getCarGhost(courseId, carKey) {
     const cacheKey = `${courseId}::${carKey}`;
@@ -274,8 +319,10 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function getActiveCourseRecord() {
-    const carStats = getPersonalCourseStats(leaderboardStore, selectedCourseKey, selectedCarKey);
-    const courseStats = getPersonalCourseStats(leaderboardStore, selectedCourseKey, null);
+    const entries = getCourseEntries(selectedCourseKey);
+    const uid = currentUser ? currentUser.uid : null;
+    const carStats = getPersonalCourseStats(entries, selectedCarKey, uid);
+    const courseStats = getPersonalCourseStats(entries, null, uid);
     return {
       bestTime: carStats.bestTime,
       bestScore: courseStats.bestScore,
@@ -501,7 +548,33 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
     if (dom.btnLbClear) {
       dom.btnLbClear.classList.remove('armed');
-      dom.btnLbClear.textContent = 'CLEAR MY TIMES';
+      dom.btnLbClear.textContent = 'DELETE MY TIMES';
+    }
+  }
+
+  function resetAdminArm() {
+    adminResetArmed = false;
+    if (adminResetTimer) {
+      clearTimeout(adminResetTimer);
+      adminResetTimer = null;
+    }
+    if (dom.btnLbAdminReset) {
+      dom.btnLbAdminReset.classList.remove('armed');
+      dom.btnLbAdminReset.textContent = 'RESET COURSE';
+    }
+  }
+
+  function renderAuthBar() {
+    const signedIn = Boolean(currentUser);
+    if (dom.lbAuthSignedOut) dom.lbAuthSignedOut.classList.toggle('hidden', signedIn);
+    if (dom.lbAuthSignedIn) dom.lbAuthSignedIn.classList.toggle('hidden', !signedIn);
+    if (dom.btnGoogleSignIn) dom.btnGoogleSignIn.classList.toggle('hidden', signedIn);
+    if (dom.btnGoogleSignOut) dom.btnGoogleSignOut.classList.toggle('hidden', !signedIn);
+    if (dom.inputCallsign && signedIn && document.activeElement !== dom.inputCallsign) {
+      dom.inputCallsign.value = driverCallsign;
+    }
+    if (dom.btnResultSignIn) {
+      dom.btnResultSignIn.classList.toggle('hidden', signedIn || !pendingOnlineRun);
     }
   }
 
@@ -519,15 +592,22 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.panelSetup) dom.panelSetup.classList.toggle('hidden', isBoard);
     if (dom.panelLeaderboard) dom.panelLeaderboard.classList.toggle('hidden', !isBoard);
     if (isBoard) {
+      ensureCourseSubscription(lbCourseKey);
       renderLeaderboardUI();
     } else {
+      ensureCourseSubscription(selectedCourseKey);
       resetClearArm();
+      resetAdminArm();
     }
   }
 
   function renderLeaderboardUI() {
     if (!dom.lbTableBody) return;
+    renderAuthBar();
+
     const lbCourse = getCourse(lbCourseKey);
+    const courseEntries = getCourseEntries(lbCourseKey);
+    const uid = currentUser ? currentUser.uid : null;
     if (dom.lbActiveCourseName) dom.lbActiveCourseName.textContent = lbCourse.name;
 
     // Course switcher strip
@@ -542,9 +622,11 @@ function getCarGhostStorageKey(courseId, carKey) {
         btn.setAttribute('aria-pressed', String(lbCourseKey === cKey));
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          audio.init();
+          try { audio.init(); } catch {}
           lbCourseKey = cKey;
           resetClearArm();
+          resetAdminArm();
+          ensureCourseSubscription(lbCourseKey);
           renderLeaderboardUI();
           btn.blur();
         });
@@ -552,8 +634,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Per-car class summary strip
-    const summaries = getCarClassSummary(leaderboardStore, lbCourseKey, CAR_ORDER);
+    // Per-car class summary strip (online class leaders + your best per car)
+    const summaries = getCarClassSummary(courseEntries, CAR_ORDER, uid);
     if (dom.lbCarSummary) {
       dom.lbCarSummary.innerHTML = '';
       for (const s of summaries) {
@@ -561,17 +643,22 @@ function getCarGhostStorageKey(courseId, carKey) {
         card.type = 'button';
         card.className = `lb-car-card car-${s.carKey}${lbCarFilter === s.carKey ? ' active' : ''}`;
         card.setAttribute('aria-pressed', String(lbCarFilter === s.carKey));
+
+        const subLine = s.leaderName
+          ? (s.isMyLeader ? `★ YOU (#1)` : `#1 ${s.leaderName}`)
+          : 'NO RECORD YET';
+
         card.innerHTML = `
           <div class="lb-cc-head">
             <span>${s.short}</span>
-            <span class="lb-cc-runs">${s.runCount} ${s.runCount === 1 ? 'RUN' : 'RUNS'}</span>
+            <span class="lb-cc-runs">${s.entryCount} ${s.entryCount === 1 ? 'DRIVER' : 'DRIVERS'}</span>
           </div>
           <div class="lb-cc-time${s.bestTime === null ? ' empty' : ''}">${formatTime(s.bestTime)}</div>
-          <div class="lb-cc-rival${s.beatsRival ? ' beaten' : ''}">${s.beatsRival ? '★ ' : 'RIVAL '}${formatTime(s.rivalTime)}</div>
+          <div class="lb-cc-rival${s.isMyLeader ? ' beaten' : ''}">${subLine}</div>
         `;
         card.addEventListener('click', (e) => {
           e.stopPropagation();
-          audio.init();
+          try { audio.init(); } catch {}
           lbCarFilter = (lbCarFilter === s.carKey) ? 'ALL' : s.carKey;
           renderLeaderboardUI();
           card.blur();
@@ -592,7 +679,7 @@ function getCarGhostStorageKey(courseId, carKey) {
         chip.setAttribute('aria-pressed', String(lbCarFilter === opt.key));
         chip.addEventListener('click', (e) => {
           e.stopPropagation();
-          audio.init();
+          try { audio.init(); } catch {}
           lbCarFilter = opt.key;
           renderLeaderboardUI();
           chip.blur();
@@ -606,24 +693,39 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.btnLbScopeAll) dom.btnLbScopeAll.classList.toggle('active', lbScope === 'ALL');
     if (dom.btnLbScopePlayer) dom.btnLbScopePlayer.classList.toggle('active', lbScope === 'PLAYER');
 
-    const rows = queryLeaderboard(leaderboardStore, {
-      courseId: lbCourseKey,
+    const myCourseEntries = uid ? courseEntries.filter((e) => e.ownerId === uid) : [];
+    if (dom.btnLbClear) {
+      dom.btnLbClear.classList.toggle('hidden', !uid || myCourseEntries.length === 0);
+    }
+    if (dom.btnLbAdminReset) {
+      dom.btnLbAdminReset.classList.toggle('hidden', !isCurrentUserAdmin(currentUser) || courseEntries.length === 0);
+    }
+
+    const rows = queryLeaderboard(courseEntries, {
       carFilter: lbCarFilter,
       sortBy: lbSortBy,
-      scope: lbScope
+      scope: lbScope,
+      currentUid: uid
     });
 
-    const totalCourseEntries = queryLeaderboard(leaderboardStore, {
-      courseId: selectedCourseKey,
-      carFilter: 'ALL',
-      sortBy: 'TIME',
-      scope: 'ALL'
-    }).length;
-    if (dom.lbTabBadge) dom.lbTabBadge.textContent = String(totalCourseEntries);
+    if (dom.lbTabBadge) {
+      dom.lbTabBadge.textContent = String(getCourseEntries(selectedCourseKey).length);
+    }
 
     dom.lbTableBody.innerHTML = '';
     if (rows.length === 0) {
-      if (dom.lbEmptyState) dom.lbEmptyState.classList.remove('hidden');
+      if (dom.lbEmptyState) {
+        if (lbSyncError) {
+          dom.lbEmptyState.textContent = lbSyncError;
+        } else if (lbScope === 'PLAYER' && !uid) {
+          dom.lbEmptyState.textContent = 'SIGN IN WITH GOOGLE TO VIEW AND POST YOUR ONLINE TIMES.';
+        } else if (lbScope === 'PLAYER') {
+          dom.lbEmptyState.textContent = 'NO PERSONAL ONLINE TIMES ON THIS CIRCUIT YET. LAUNCH TIME-ATTACK TO RECORD ONE.';
+        } else {
+          dom.lbEmptyState.textContent = 'NO ONLINE RUNS ON THIS CIRCUIT YET. SIGN IN & LAUNCH TIME-ATTACK TO CLAIM #1.';
+        }
+        dom.lbEmptyState.classList.remove('hidden');
+      }
       return;
     }
     if (dom.lbEmptyState) dom.lbEmptyState.classList.add('hidden');
@@ -631,7 +733,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     for (const row of rows) {
       const tr = document.createElement('tr');
       const isLatest = latestRunId && row.id === latestRunId;
-      if (!row.isBenchmark) tr.classList.add('row-you');
+      if (row.isMine) tr.classList.add('row-you');
       if (isLatest) tr.classList.add('row-latest');
 
       const rankCls = row.rank <= 3 ? ` rank-${row.rank}` : '';
@@ -651,32 +753,24 @@ function getCarGhostStorageKey(courseId, carKey) {
       const driverWrap = document.createElement('div');
       driverWrap.className = 'driver-cell';
 
-      if (row.isBenchmark) {
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = row.driver;
-        driverWrap.appendChild(nameSpan);
-        const roleTag = document.createElement('span');
-        roleTag.className = 'tag-pill tag-rival';
-        roleTag.textContent = 'RIVAL';
-        driverWrap.appendChild(roleTag);
-      } else {
-        if (row.driver && row.driver !== 'YOU') {
-          const nameSpan = document.createElement('span');
-          nameSpan.textContent = row.driver;
-          driverWrap.appendChild(nameSpan);
-        }
-        const roleTag = document.createElement('span');
-        roleTag.className = 'tag-pill tag-you';
-        roleTag.textContent = 'YOU';
-        driverWrap.appendChild(roleTag);
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = row.driverName;
+      driverWrap.appendChild(nameSpan);
+
+      if (row.isMine) {
+        const youTag = document.createElement('span');
+        youTag.className = 'tag-pill tag-you';
+        youTag.textContent = 'YOU';
+        driverWrap.appendChild(youTag);
       }
 
-      if (row.isCarPB) {
-        const pbTag = document.createElement('span');
-        pbTag.className = 'tag-pill tag-pb';
-        pbTag.textContent = 'PB';
-        driverWrap.appendChild(pbTag);
+      if (row.isClassRecord) {
+        const wrTag = document.createElement('span');
+        wrTag.className = 'tag-pill tag-wr';
+        wrTag.textContent = 'CLASS #1';
+        driverWrap.appendChild(wrTag);
       }
+
       if (isLatest) {
         const newTag = document.createElement('span');
         newTag.className = 'tag-pill tag-new';
@@ -748,6 +842,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     lbCourseKey = courseKey;
     activeCourse = getCourse(courseKey);
     if (gameMode !== MODE_TA) gameMode = MODE_TA;
+    ensureCourseSubscription(courseKey);
     dom.resultBanner.classList.remove('visible', 'crash');
     resetRun();
     if (announce) showBannerToast(activeCourse.tag, activeCourse.name, 1500);
@@ -808,15 +903,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.cardUnlimited.setAttribute('aria-pressed', String(!isTA));
     dom.btnStartRun.classList.toggle('cyan-btn', !isTA);
 
-    const totalCourseEntries = queryLeaderboard(leaderboardStore, {
-      courseId: selectedCourseKey,
-      carFilter: 'ALL',
-      sortBy: 'TIME',
-      scope: 'ALL'
-    }).length;
+    const totalCourseEntries = getCourseEntries(selectedCourseKey).length;
     if (dom.lbTabBadge) dom.lbTabBadge.textContent = String(totalCourseEntries);
 
     refreshSetupUI();
+    renderAuthBar();
     if (activeModalTab === 'LEADERBOARD') renderLeaderboardUI();
     if (initialized && overlayOpen) renderIdleFrame();
   }
@@ -894,39 +985,83 @@ function getCarGhostStorageKey(courseId, carKey) {
     renderIdleFrame();
   }
 
+  async function postOnlineRun(runPayload, ghostFrames = null) {
+    const spec = CAR_PRESETS[runPayload.carKey] || CAR_PRESETS.AE86;
+    const course = getCourse(runPayload.courseId);
+
+    if (!currentUser) {
+      pendingOnlineRun = { ...runPayload, ghostFrames };
+      dom.resHeadline.textContent = `${course.name} FINISHED // SIGN IN TO POST ONLINE`;
+      dom.resDetails.textContent = `Time: ${formatTime(runPayload.time)}  |  Drift: ${runPayload.driftScore.toLocaleString()}  |  Vehicle: ${spec.short}`;
+      renderAuthBar();
+      return;
+    }
+
+    pendingOnlineRun = null;
+    dom.resHeadline.textContent = `POSTING ${spec.short} TIME TO ONLINE BOARD...`;
+    renderAuthBar();
+
+    try {
+      const res = await submitOnlineLeaderboardRun({
+        user: currentUser,
+        courseId: runPayload.courseId,
+        carKey: runPayload.carKey,
+        time: runPayload.time,
+        driftScore: runPayload.driftScore,
+        weather: runPayload.weather,
+        driverName: driverCallsign
+      });
+
+      if (res.improvedTime && ghostFrames && ghostFrames.length > 0) {
+        saveCarGhost(runPayload.courseId, runPayload.carKey, ghostFrames);
+      }
+
+      latestRunId = res.entryId;
+      dom.resHeadline.textContent = res.improvedTime
+        ? `NEW ONLINE ${spec.short} PB ON ${course.name}!`
+        : (res.improvedDrift
+          ? `NEW ONLINE ${spec.short} DRIFT BEST ON ${course.name}!`
+          : `${course.name} FINISH GATE CROSSED // ${spec.short}`);
+      dom.resDetails.textContent = `Time: ${formatTime(runPayload.time)}  |  Online ${spec.short} Best: ${formatTime(res.bestTime)}  |  Drift: ${runPayload.driftScore.toLocaleString()}`;
+      updateHudStaticMode();
+      renderLeaderboardUI();
+    } catch (err) {
+      dom.resHeadline.textContent = `${course.name} FINISHED // ONLINE SYNC ERROR`;
+      dom.resDetails.textContent = `Time: ${formatTime(runPayload.time)}  |  Drift: ${runPayload.driftScore.toLocaleString()}  |  Could not submit online record.`;
+      console.error('Failed to submit online Time-Attack run:', err);
+    }
+  }
+
   function completeTimeAttackRun(exactTime) {
     runFinished = true;
     const spec = CAR_PRESETS[selectedCarKey];
-    const result = recordTimeAttackEntry(leaderboardStore, {
+    const ghostSnapshot = currentGhostRec.length > 0 ? currentGhostRec.slice() : null;
+    const prevRec = getActiveCourseRecord();
+
+    // Always save local personal ghost if faster than existing local best (or first local ghost)
+    if (ghostSnapshot && (prevRec.bestTime === null || exactTime < prevRec.bestTime)) {
+      saveCarGhost(selectedCourseKey, selectedCarKey, ghostSnapshot);
+    }
+
+    lbCourseKey = selectedCourseKey;
+    lbCarFilter = 'ALL';
+    ensureCourseSubscription(lbCourseKey);
+
+    dom.resultBanner.className = 'result-banner visible';
+    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'inline-block';
+    dom.resHeadline.textContent = `${activeCourse.name} FINISH GATE CROSSED // ${spec.short}`;
+    dom.resDetails.textContent = `Time: ${formatTime(exactTime)}  |  Drift: ${scoreState.totalScore.toLocaleString()}  |  Vehicle: ${spec.short}`;
+
+    const runPayload = {
       courseId: selectedCourseKey,
       carKey: selectedCarKey,
       time: exactTime,
-      driftScore: scoreState.totalScore,
+      driftScore: Math.round(scoreState.totalScore),
       weather: isRain ? 'RAIN' : 'DRY'
-    });
-    saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
+    };
 
-    if (result.isNewCarBestTime && currentGhostRec.length > 0) {
-      saveCarGhost(selectedCourseKey, selectedCarKey, currentGhostRec);
-    }
-
-    latestRunId = result.entry ? result.entry.id : null;
-    lbCourseKey = selectedCourseKey;
-    lbCarFilter = 'ALL';
-
-    const rec = getActiveCourseRecord();
-    dom.resultBanner.className = 'result-banner visible';
-    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'inline-block';
-
-    if (result.isNewCarBestTime) {
-      dom.resHeadline.textContent = `NEW ${spec.short} RECORD ON ${activeCourse.name} & GHOST SAVED!`;
-    } else {
-      dom.resHeadline.textContent = `${activeCourse.name} FINISH GATE CROSSED // ${spec.short}`;
-    }
-
-    const rankText = result.overallRank ? `Overall #${result.overallRank} (${spec.short} #${result.carRank})` : '';
-    dom.resDetails.textContent = `Time: ${formatTime(exactTime)}  |  ${spec.short} Best: ${formatTime(rec.bestTime)}  |  Drift: ${scoreState.totalScore.toLocaleString()}${rankText ? '  |  ' + rankText : ''}`;
-    openPauseMenu('RUN COMPLETE // TELEMETRY', result.isNewCarBestTime ? 'NEW CAR RECORD!' : 'FINISH!', 'LEADERBOARD');
+    openPauseMenu('RUN COMPLETE // ONLINE TELEMETRY', 'FINISH!', 'LEADERBOARD');
+    postOnlineRun(runPayload, ghostSnapshot);
   }
 
   function triggerUnlimitedCrash() {
@@ -2454,7 +2589,14 @@ const tops = spec.gears === 8
   // INPUT LISTENERS, BUTTON BINDINGS & MAIN LOOP
   // ==========================================================================
   function bindKey(e, isDown) {
-    if (isDown) audio.init();
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      if (isDown && e.code === 'Escape') activeEl.blur();
+      return;
+    }
+    if (isDown) {
+      try { audio.init(); } catch {}
+    }
     const code = e.code;
 
     if (code === 'KeyW' || code === 'ArrowUp') {
@@ -2486,12 +2628,12 @@ const tops = spec.gears === 8
 
     if (!isDown || e.repeat) return;
 
-    if (overlayOpen && activeModalTab === 'SETUP') {
-      if (code === 'Digit1') selectCar('AE86');
-      else if (code === 'Digit2') selectCar('RX7');
-      else if (code === 'Digit3') selectCar('GTR');
-      else if (code === 'Digit4') selectCar('F1');
-      else if (code === 'Digit5') selectCar('ZXRR');
+    if (!(overlayOpen && activeModalTab === 'LEADERBOARD')) {
+      if (code === 'Digit1') selectCar('AE86', !overlayOpen);
+      else if (code === 'Digit2') selectCar('RX7', !overlayOpen);
+      else if (code === 'Digit3') selectCar('GTR', !overlayOpen);
+      else if (code === 'Digit4') selectCar('F1', !overlayOpen);
+      else if (code === 'Digit5') selectCar('ZXRR', !overlayOpen);
     }
 
     if (code === 'KeyT') {
@@ -2535,37 +2677,103 @@ const tops = spec.gears === 8
     if (!el) return;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      audio.init();
+      try { audio.init(); } catch {}
       handler();
       el.blur();
     });
   }
 
+  async function handleGoogleSignIn() {
+    try {
+      const cred = await signInWithGoogle();
+      if (cred && cred.user && pendingOnlineRun) {
+        const toPost = pendingOnlineRun;
+        pendingOnlineRun = null;
+        await postOnlineRun(toPost, toPost.ghostFrames || null);
+      }
+    } catch (err) {
+      console.error('Google sign-in cancelled or failed:', err);
+    }
+  }
+
   bindBtn(dom.tabSetup, () => setModalTab('SETUP'));
   bindBtn(dom.tabLeaderboard, () => setModalTab('LEADERBOARD'));
   bindBtn(dom.btnResultBoard, () => setModalTab('LEADERBOARD'));
-  bindBtn(dom.btnLeaderboardHud, () => openPauseMenu('TIME-ATTACK // STANDINGS', 'LEADERBOARD', 'LEADERBOARD'));
+  bindBtn(dom.btnResultSignIn, handleGoogleSignIn);
+  bindBtn(dom.btnGoogleSignIn, handleGoogleSignIn);
+  bindBtn(dom.btnGoogleSignOut, async () => {
+    try {
+      await signOutUser();
+      latestRunId = null;
+      resetClearArm();
+      resetAdminArm();
+    } catch (err) {
+      console.error('Sign-out failed:', err);
+    }
+  });
+  bindBtn(dom.btnLeaderboardHud, () => openPauseMenu('ONLINE TIME-ATTACK // STANDINGS', 'ONLINE LEADERBOARD', 'LEADERBOARD'));
+
+  if (dom.inputCallsign) {
+    const commitCallsign = () => {
+      driverCallsign = sanitizeDriverName(dom.inputCallsign.value, 'DRIVER');
+      dom.inputCallsign.value = driverCallsign;
+      saveStorage(CALLSIGN_STORAGE_KEY, driverCallsign);
+    };
+    dom.inputCallsign.addEventListener('blur', commitCallsign);
+    dom.inputCallsign.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        commitCallsign();
+        dom.inputCallsign.blur();
+      }
+    });
+  }
 
   bindBtn(dom.btnLbSortTime, () => { lbSortBy = 'TIME'; renderLeaderboardUI(); });
   bindBtn(dom.btnLbSortDrift, () => { lbSortBy = 'DRIFT'; renderLeaderboardUI(); });
   bindBtn(dom.btnLbScopeAll, () => { lbScope = 'ALL'; renderLeaderboardUI(); });
   bindBtn(dom.btnLbScopePlayer, () => { lbScope = 'PLAYER'; renderLeaderboardUI(); });
-  bindBtn(dom.btnLbClear, () => {
+  bindBtn(dom.btnLbClear, async () => {
+    if (!currentUser) return;
     if (!clearArmed) {
       clearArmed = true;
       dom.btnLbClear.classList.add('armed');
-      dom.btnLbClear.textContent = 'CONFIRM CLEAR?';
+      dom.btnLbClear.textContent = 'CONFIRM DELETE?';
       if (clearArmTimer) clearTimeout(clearArmTimer);
       clearArmTimer = setTimeout(resetClearArm, 3000);
       return;
     }
-    clearCoursePlayerEntries(leaderboardStore, lbCourseKey);
-    clearCourseCarGhosts(lbCourseKey);
-    saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
-    latestRunId = null;
     resetClearArm();
-    updateHudStaticMode();
-    renderLeaderboardUI();
+    try {
+      await deleteUserCourseEntries(currentUser, lbCourseKey, CAR_ORDER);
+      clearCourseCarGhosts(lbCourseKey);
+      latestRunId = null;
+      updateHudStaticMode();
+      renderLeaderboardUI();
+    } catch (err) {
+      console.error('Failed to delete personal course entries:', err);
+    }
+  });
+
+  bindBtn(dom.btnLbAdminReset, async () => {
+    if (!isCurrentUserAdmin(currentUser)) return;
+    if (!adminResetArmed) {
+      adminResetArmed = true;
+      dom.btnLbAdminReset.classList.add('armed');
+      dom.btnLbAdminReset.textContent = 'CONFIRM RESET?';
+      if (adminResetTimer) clearTimeout(adminResetTimer);
+      adminResetTimer = setTimeout(resetAdminArm, 3000);
+      return;
+    }
+    resetAdminArm();
+    try {
+      await adminResetCourseLeaderboard(lbCourseKey);
+      latestRunId = null;
+      updateHudStaticMode();
+      renderLeaderboardUI();
+    } catch (err) {
+      console.error('Failed to reset course leaderboard:', err);
+    }
   });
 
   bindBtn(dom.cardTimeAttack, () => { if (gameMode !== MODE_TA) setMode(MODE_TA, false); });
@@ -2658,6 +2866,24 @@ const tops = spec.gears === 8
   initialized = true;
   resetRun();
   refreshOverlayRecords();
+
+  // Start live public online leaderboard subscription for the active course
+  ensureCourseSubscription(selectedCourseKey);
+
+  // Track Google Auth readiness and sync user callsign + online PB displays
+  subscribeToAuth((user) => {
+    authReady = true;
+    currentUser = user || null;
+    if (user && !loadStorage(CALLSIGN_STORAGE_KEY, null)) {
+      const preferred = user.displayName ? user.displayName.split(' ')[0] : 'DRIVER';
+      driverCallsign = sanitizeDriverName(preferred, 'DRIVER');
+    }
+    renderAuthBar();
+    updateHudStaticMode();
+    if (overlayOpen && activeModalTab === 'LEADERBOARD') {
+      renderLeaderboardUI();
+    }
+  });
 
   // Support ?autostart=1 for immediate launch into gameplay
   const urlParams = new URLSearchParams(window.location.search);

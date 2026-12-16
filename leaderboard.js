@@ -1,7 +1,14 @@
-// Pure Time-Attack per-car leaderboard, record persistence, and telemetry helpers
+// Pure Time-Attack online leaderboard helpers, payload validation, and telemetry physics utilities
 
-export const LEADERBOARD_STORAGE_KEY = 'touge_ta_leaderboard_v1';
-export const MAX_ENTRIES_PER_COURSE = 40;
+export const LEGACY_LEADERBOARD_KEY = 'touge_ta_leaderboard_v1';
+export const ONLINE_RESET_FLAG_KEY = 'touge_online_lb_reset_v2';
+export const CALLSIGN_STORAGE_KEY = 'touge_driver_callsign_v1';
+
+export const VALID_COURSES = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
+export const DRIVER_NAME_MAX = 16;
+export const DRIVER_NAME_REGEX = /^[a-zA-Z0-9 _-]+$/;
+export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
 export const CAR_META = {
   AE86: { short: 'AE86', name: 'AE86 TRUENO', classColor: '#eef2f9', accent: '#ff9e2c' },
@@ -9,51 +16,6 @@ export const CAR_META = {
   GTR: { short: 'GT-R', name: 'GT-R R32', classColor: '#9fb0c7', accent: '#7aa7e0' },
   F1: { short: 'F1-V10', name: 'F1-V10 TROLL', classColor: '#ff4d6d', accent: '#ff2e55' },
   ZXRR: { short: 'ZX-RR', name: 'ZX-RR MOTOGP', classColor: '#39e75f', accent: '#39e75f' }
-};
-
-export const BENCHMARK_TIMES = {
-  AKINA: [
-    { carKey: 'F1', time: 11.42, driftScore: 3400, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 12.88, driftScore: 2950, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 16.25, driftScore: 6100, driver: 'NIGHT KIDS', weather: 'DRY' },
-    { carKey: 'RX7', time: 17.18, driftScore: 9450, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 17.85, driftScore: 8800, driver: 'TOFU SPEC', weather: 'DRY' }
-  ],
-  IROHAZAKA: [
-    { carKey: 'F1', time: 12.64, driftScore: 3900, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 13.95, driftScore: 3200, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 17.42, driftScore: 7200, driver: 'EMPEROR', weather: 'DRY' },
-    { carKey: 'RX7', time: 18.14, driftScore: 10850, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 18.78, driftScore: 9900, driver: 'TOFU SPEC', weather: 'DRY' }
-  ],
-  USUI: [
-    { carKey: 'F1', time: 10.84, driftScore: 3100, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 12.15, driftScore: 2700, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 15.26, driftScore: 5600, driver: 'IMPACT BLUE', weather: 'DRY' },
-    { carKey: 'RX7', time: 15.98, driftScore: 8600, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 16.54, driftScore: 8150, driver: 'TOFU SPEC', weather: 'DRY' }
-  ],
-  NURBURGRING: [
-    { carKey: 'F1', time: 25.82, driftScore: 6800, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 28.44, driftScore: 5900, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 36.92, driftScore: 13200, driver: 'RING SPEC', weather: 'DRY' },
-    { carKey: 'RX7', time: 38.45, driftScore: 19400, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 39.84, driftScore: 17600, driver: 'TOFU SPEC', weather: 'DRY' }
-  ],
-  SPA: [
-    { carKey: 'F1', time: 22.46, driftScore: 5400, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 24.92, driftScore: 4800, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 32.64, driftScore: 10800, driver: 'ARDENNES GT', weather: 'DRY' },
-    { carKey: 'RX7', time: 34.12, driftScore: 15600, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 35.48, driftScore: 14200, driver: 'TOFU SPEC', weather: 'DRY' }
-  ],
-  SUZUKA: [
-    { carKey: 'F1', time: 21.14, driftScore: 5100, driver: 'GP TESTER', weather: 'DRY' },
-    { carKey: 'ZXRR', time: 23.56, driftScore: 4500, driver: 'KAWASAKI PRO', weather: 'DRY' },
-    { carKey: 'GTR', time: 30.28, driftScore: 9900, driver: 'SUZUKA GT', weather: 'DRY' },
-    { carKey: 'RX7', time: 31.65, driftScore: 14800, driver: 'REDSUNS FD', weather: 'DRY' },
-    { carKey: 'AE86', time: 32.84, driftScore: 13500, driver: 'TOFU SPEC', weather: 'DRY' }
-  ]
 };
 
 export function formatTime(sec) {
@@ -65,6 +27,23 @@ export function formatTime(sec) {
   const s = Math.floor((totalCs % 6000) / 100);
   const cs = totalCs % 100;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function sanitizeDriverName(raw, fallback = 'DRIVER') {
+  if (typeof raw !== 'string') return fallback;
+  // Never leak full email addresses if passed accidentally
+  const withoutDomain = raw.includes('@') ? raw.split('@')[0] : raw;
+  const cleaned = withoutDomain
+    .replace(/[^a-zA-Z0-9 _-]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, DRIVER_NAME_MAX)
+    .toUpperCase();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+export function buildEntryDocId(ownerId, courseId, carKey) {
+  return `${ownerId}_${courseId}_${carKey}`;
 }
 
 export function sanitizeGhost(raw) {
@@ -82,185 +61,163 @@ export function sanitizeGhost(raw) {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-export function sanitizeEntry(raw) {
+export function sanitizeOnlineEntry(raw, fallbackId = null) {
   if (!raw || typeof raw !== 'object') return null;
-  const courseId = typeof raw.courseId === 'string' ? raw.courseId : null;
-  const carKey = typeof raw.carKey === 'string' && CAR_META[raw.carKey] ? raw.carKey : null;
+  const ownerId = typeof raw.ownerId === 'string' && ID_REGEX.test(raw.ownerId) && raw.ownerId.length <= 128
+    ? raw.ownerId
+    : null;
+  const courseId = typeof raw.courseId === 'string' && VALID_COURSES.includes(raw.courseId)
+    ? raw.courseId
+    : null;
+  const carKey = typeof raw.carKey === 'string' && VALID_CARS.includes(raw.carKey)
+    ? raw.carKey
+    : null;
   const time = Number(raw.time);
-  const driftScore = Number(raw.driftScore);
-  if (!courseId || !carKey || !Number.isFinite(time) || time <= 0) return null;
+  const driftScore = Math.round(Number(raw.driftScore));
+
+  if (!ownerId || !courseId || !carKey) return null;
+  if (!Number.isFinite(time) || time <= 0.5 || time > 3600) return null;
+  if (!Number.isFinite(driftScore) || driftScore < 0 || driftScore > 10000000) return null;
+
+  const expectedId = buildEntryDocId(ownerId, courseId, carKey);
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : (fallbackId || expectedId);
 
   return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : `run_${courseId}_${carKey}_${Math.round(time * 1000)}`,
+    id,
+    ownerId,
     courseId,
     carKey,
+    driverName: sanitizeDriverName(raw.driverName, 'DRIVER'),
     time: Math.round(time * 1000) / 1000,
-    driftScore: Number.isFinite(driftScore) && driftScore >= 0 ? Math.round(driftScore) : 0,
+    driftScore,
     weather: raw.weather === 'RAIN' ? 'RAIN' : 'DRY',
-    driver: typeof raw.driver === 'string' && raw.driver.trim() ? raw.driver.trim().slice(0, 18) : 'YOU',
-    timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : Date.now(),
-    isBenchmark: false
+    isPublic: raw.isPublic === true,
+    createdAt: raw.createdAt || null,
+    updatedAt: raw.updatedAt || null
   };
 }
 
-export function createEmptyLeaderboardStore() {
-  return { version: 1, courses: {} };
+export function validateOnlinePayload(payload) {
+  if (!payload || typeof payload !== 'object') return { valid: false, reason: 'Invalid payload object' };
+  const { ownerId, courseId, carKey, driverName, time, driftScore, weather, isPublic } = payload;
+
+  if (typeof ownerId !== 'string' || ownerId.length < 1 || ownerId.length > 128 || !ID_REGEX.test(ownerId)) {
+    return { valid: false, reason: 'Invalid ownerId' };
+  }
+  if (!VALID_COURSES.includes(courseId)) return { valid: false, reason: 'Invalid courseId' };
+  if (!VALID_CARS.includes(carKey)) return { valid: false, reason: 'Invalid carKey' };
+  if (typeof driverName !== 'string' || driverName.length < 1 || driverName.length > DRIVER_NAME_MAX || !DRIVER_NAME_REGEX.test(driverName)) {
+    return { valid: false, reason: 'Invalid driverName' };
+  }
+  if (typeof time !== 'number' || !Number.isFinite(time) || time <= 0.5 || time > 3600) {
+    return { valid: false, reason: 'Invalid run time' };
+  }
+  if (typeof driftScore !== 'number' || !Number.isInteger(driftScore) || driftScore < 0 || driftScore > 10000000) {
+    return { valid: false, reason: 'Invalid driftScore' };
+  }
+  if (weather !== 'DRY' && weather !== 'RAIN') return { valid: false, reason: 'Invalid weather' };
+  if (isPublic !== true) return { valid: false, reason: 'isPublic must be true' };
+
+  return { valid: true, reason: null };
 }
 
-export function normalizeLeaderboardStore(raw) {
-  const store = createEmptyLeaderboardStore();
-  if (!raw || typeof raw !== 'object' || !raw.courses || typeof raw.courses !== 'object') {
-    return store;
-  }
-  for (const [courseId, entries] of Object.entries(raw.courses)) {
-    if (!Array.isArray(entries)) continue;
-    const valid = [];
-    for (const item of entries) {
-      const clean = sanitizeEntry({ ...item, courseId });
-      if (clean) valid.push(clean);
-    }
-    if (valid.length > 0) {
-      valid.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
-      store.courses[courseId] = valid.slice(0, MAX_ENTRIES_PER_COURSE);
-    }
-  }
-  return store;
-}
+export function mergePersonalBest(existingEntry, newRun) {
+  const cleanTime = Math.round(Number(newRun.time) * 1000) / 1000;
+  const cleanDrift = Math.max(0, Math.min(10000000, Math.round(Number(newRun.driftScore) || 0)));
+  const cleanWeather = newRun.weather === 'RAIN' ? 'RAIN' : 'DRY';
+  const cleanDriver = sanitizeDriverName(newRun.driverName, 'DRIVER');
 
-export function getBenchmarkEntries(courseId) {
-  const list = BENCHMARK_TIMES[courseId] || [];
-  return list.map((b) => ({
-    id: `bench_${courseId}_${b.carKey}`,
-    courseId,
-    carKey: b.carKey,
-    time: b.time,
-    driftScore: b.driftScore,
-    weather: b.weather || 'DRY',
-    driver: b.driver || 'RIVAL',
-    timestamp: 0,
-    isBenchmark: true
-  }));
-}
-
-export function recordTimeAttackEntry(store, run) {
-  const clean = sanitizeEntry({
-    ...run,
-    id: run.id || `you_${run.courseId}_${run.carKey}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-    driver: 'YOU',
-    timestamp: run.timestamp || Date.now()
-  });
-  if (!clean) {
-    return { entry: null, isNewCarBestTime: false, isNewCourseBestTime: false, isNewCarBestDrift: false, overallRank: null, carRank: null };
+  if (!existingEntry) {
+    return {
+      isCreate: true,
+      shouldWrite: true,
+      improvedTime: true,
+      improvedDrift: cleanDrift > 0,
+      nextTime: cleanTime,
+      nextDrift: cleanDrift,
+      nextWeather: cleanWeather,
+      nextDriverName: cleanDriver
+    };
   }
 
-  if (!store.courses[clean.courseId]) {
-    store.courses[clean.courseId] = [];
-  }
-  const courseList = store.courses[clean.courseId];
-
-  const prevCourseBestTime = courseList.reduce((best, e) => (best === null || e.time < best ? e.time : best), null);
-  const prevCarEntries = courseList.filter((e) => e.carKey === clean.carKey);
-  const prevCarBestTime = prevCarEntries.reduce((best, e) => (best === null || e.time < best ? e.time : best), null);
-  const prevCarBestDrift = prevCarEntries.reduce((best, e) => Math.max(best, e.driftScore), 0);
-
-  const isNewCourseBestTime = prevCourseBestTime === null || clean.time < prevCourseBestTime;
-  const isNewCarBestTime = prevCarBestTime === null || clean.time < prevCarBestTime;
-  const isNewCarBestDrift = clean.driftScore > prevCarBestDrift && clean.driftScore > 0;
-
-  courseList.push(clean);
-  courseList.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
-
-  // Keep best entry per car guaranteed even if list exceeds MAX_ENTRIES_PER_COURSE
-  if (courseList.length > MAX_ENTRIES_PER_COURSE) {
-    const kept = [];
-    const seenCarBest = new Set();
-    for (const e of courseList) {
-      if (kept.length < MAX_ENTRIES_PER_COURSE || !seenCarBest.has(e.carKey)) {
-        kept.push(e);
-        seenCarBest.add(e.carKey);
-      }
-    }
-    kept.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
-    store.courses[clean.courseId] = kept;
-  }
-
-  const allBoard = queryLeaderboard(store, { courseId: clean.courseId, carFilter: 'ALL', sortBy: 'TIME', scope: 'ALL' });
-  const carBoard = queryLeaderboard(store, { courseId: clean.courseId, carFilter: clean.carKey, sortBy: 'TIME', scope: 'ALL' });
-  const overallRow = allBoard.find((r) => r.id === clean.id);
-  const carRow = carBoard.find((r) => r.id === clean.id);
+  const improvedTime = cleanTime < existingEntry.time;
+  const improvedDrift = cleanDrift > existingEntry.driftScore;
+  const driverChanged = cleanDriver !== existingEntry.driverName;
 
   return {
-    entry: clean,
-    isNewCarBestTime,
-    isNewCourseBestTime,
-    isNewCarBestDrift,
-    overallRank: overallRow ? overallRow.rank : null,
-    carRank: carRow ? carRow.rank : null
+    isCreate: false,
+    shouldWrite: improvedTime || improvedDrift || driverChanged,
+    improvedTime,
+    improvedDrift,
+    nextTime: improvedTime ? cleanTime : existingEntry.time,
+    nextDrift: improvedDrift ? cleanDrift : existingEntry.driftScore,
+    nextWeather: improvedTime ? cleanWeather : existingEntry.weather,
+    nextDriverName: cleanDriver
   };
 }
 
-export function queryLeaderboard(store, { courseId, carFilter = 'ALL', sortBy = 'TIME', scope = 'ALL' } = {}) {
-  const playerEntries = (store && store.courses && Array.isArray(store.courses[courseId]))
-    ? store.courses[courseId]
-    : [];
-  const benchEntries = scope === 'PLAYER' ? [] : getBenchmarkEntries(courseId);
+export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', scope = 'ALL', currentUid = null } = {}) {
+  const list = Array.isArray(entries) ? entries : [];
 
-  let combined = [...playerEntries, ...benchEntries];
+  // Identify fastest overall entry per car class for the #1 class badge
+  const carFastestId = {};
+  for (const e of list) {
+    if (!carFastestId[e.carKey] || e.time < carFastestId[e.carKey].time) {
+      carFastestId[e.carKey] = e;
+    }
+  }
+
+  let filtered = list.slice();
+  if (scope === 'PLAYER') {
+    filtered = currentUid ? filtered.filter((e) => e.ownerId === currentUid) : [];
+  }
   if (carFilter && carFilter !== 'ALL') {
-    combined = combined.filter((e) => e.carKey === carFilter);
+    filtered = filtered.filter((e) => e.carKey === carFilter);
   }
 
   if (sortBy === 'DRIFT') {
-    combined.sort((a, b) => (b.driftScore - a.driftScore) || (a.time - b.time));
+    filtered.sort((a, b) => (b.driftScore - a.driftScore) || (a.time - b.time));
   } else {
-    combined.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
+    filtered.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
   }
 
-  // Track each car's fastest player entry ID for subtle PB badge
-  const playerCarBestId = {};
-  for (const e of playerEntries) {
-    if (!playerCarBestId[e.carKey] || e.time < playerCarBestId[e.carKey].time) {
-      playerCarBestId[e.carKey] = e;
-    }
-  }
-
-  return combined.map((entry, idx) => ({
+  return filtered.map((entry, idx) => ({
     ...entry,
     rank: idx + 1,
-    isCarPB: !entry.isBenchmark && playerCarBestId[entry.carKey] && playerCarBestId[entry.carKey].id === entry.id
+    isMine: Boolean(currentUid && entry.ownerId === currentUid),
+    isClassRecord: Boolean(carFastestId[entry.carKey] && carFastestId[entry.carKey].id === entry.id)
   }));
 }
 
-export function getCarClassSummary(store, courseId, carOrder) {
-  const playerEntries = (store && store.courses && Array.isArray(store.courses[courseId]))
-    ? store.courses[courseId]
-    : [];
-  const benchEntries = getBenchmarkEntries(courseId);
+export function getCarClassSummary(entries, carOrder, currentUid = null) {
+  const list = Array.isArray(entries) ? entries : [];
 
   return carOrder.map((carKey) => {
-    const pRuns = playerEntries.filter((e) => e.carKey === carKey);
-    const pBestTime = pRuns.reduce((best, e) => (best === null || e.time < best ? e.time : best), null);
-    const pBestDrift = pRuns.reduce((best, e) => Math.max(best, e.driftScore), 0);
-    const bench = benchEntries.find((b) => b.carKey === carKey) || null;
-    const beatsRival = pBestTime !== null && bench !== null && pBestTime < bench.time;
+    const carRuns = list.filter((e) => e.carKey === carKey);
+    let leader = null;
+    for (const e of carRuns) {
+      if (!leader || e.time < leader.time) leader = e;
+    }
+    const myEntry = currentUid ? (carRuns.find((e) => e.ownerId === currentUid) || null) : null;
 
     return {
       carKey,
       short: CAR_META[carKey]?.short || carKey,
-      bestTime: pBestTime,
-      bestDrift: pBestDrift,
-      runCount: pRuns.length,
-      rivalTime: bench ? bench.time : null,
-      beatsRival
+      entryCount: carRuns.length,
+      bestTime: leader ? leader.time : null,
+      leaderName: leader ? leader.driverName : null,
+      myBestTime: myEntry ? myEntry.time : null,
+      myBestDrift: myEntry ? myEntry.driftScore : 0,
+      isMyLeader: Boolean(leader && currentUid && leader.ownerId === currentUid)
     };
   });
 }
 
-export function getPersonalCourseStats(store, courseId, carKey = null) {
-  const entries = (store && store.courses && Array.isArray(store.courses[courseId]))
-    ? store.courses[courseId]
-    : [];
-  const filtered = carKey ? entries.filter((e) => e.carKey === carKey) : entries;
+export function getPersonalCourseStats(entries, carKey = null, currentUid = null) {
+  const list = Array.isArray(entries) ? entries : [];
+  const mine = currentUid ? list.filter((e) => e.ownerId === currentUid) : [];
+  const filtered = carKey ? mine.filter((e) => e.carKey === carKey) : mine;
+
   let bestTime = null;
   let bestTimeCar = null;
   let bestScore = 0;
@@ -274,15 +231,6 @@ export function getPersonalCourseStats(store, courseId, carKey = null) {
     }
   }
   return { bestTime, bestTimeCar, bestScore, runCount: filtered.length };
-}
-
-export function clearCoursePlayerEntries(store, courseId) {
-  if (!store || !store.courses) return;
-  if (courseId) {
-    delete store.courses[courseId];
-  } else {
-    store.courses = {};
-  }
 }
 
 export function computeGhostDelta({ ghost, ghostBestTime, tickCount, runTime, carS, carSpeed, finishS, ghostStride = 2 }) {
