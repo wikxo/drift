@@ -3,41 +3,120 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MIDNIGHT TOUGE // 2D Arcade Mountain Pass &amp; GP Drifter</title>
-  <meta name="description" content="2D Arcade Mountain Pass &amp; Grand Prix Drifter with per-car Time-Attack leaderboards and ghost replay.">
-  <meta property="og:title" content="MIDNIGHT TOUGE // 2D Arcade Mountain Pass &amp; GP Drifter">
-  <meta property="og:description" content="Attack legendary Initial D mountain passes and Grand Prix circuits with per-car Time-Attack leaderboards and ghost replay.">
+  <title>Midnight Touge — Mountain Pass &amp; Grand Prix Drifter</title>
+  <meta name="description" content="2D Arcade Mountain Pass &amp; Grand Prix Drifter with live online per-car Time-Attack leaderboards and ghost replay.">
+  <meta property="og:title" content="Midnight Touge — Mountain Pass &amp; Grand Prix Drifter">
+  <meta property="og:description" content="Attack iconic mountain passes and Grand Prix circuits with live online per-car Time-Attack leaderboards and ghost replay.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body data-state="title">
   <canvas id="gameCanvas" data-testid="game-canvas"></canvas>
 
-  <!-- ARCADE TELEMETRY HUD -->
+  <!-- FULL-SCREEN TITLE SCREEN -->
+  <main id="titleScreen" aria-label="Midnight Touge Title Screen">
+    <div class="title-scrim" aria-hidden="true"></div>
+
+    <header class="title-topbar">
+      <div class="title-brand-mark">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>NIGHT PASS CIRCUIT</span>
+      </div>
+      <div class="title-utilities">
+        <button type="button" class="title-util-btn" id="btnTitleAuth">
+          <span class="util-dot" id="titleAuthDot" aria-hidden="true"></span>
+          <span id="titleAuthLabel">Sign In</span>
+        </button>
+        <button type="button" class="title-util-btn" id="btnTitleMute" aria-label="Toggle sound effects">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span id="titleMuteLabel">Sound On</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="title-hero">
+      <div class="hero-eyebrow">Mountain Pass &amp; Grand Prix</div>
+      <h1 class="hero-wordmark">
+        <span class="word-top">MIDNIGHT</span>
+        <span class="word-accent">TOUGE</span>
+      </h1>
+      <p class="hero-tagline">
+        Carve iconic Japanese mountain passes and Grand Prix circuits against your ghost and live per-car online standings.
+      </p>
+
+      <div class="hero-loadout" id="heroLoadout">
+        <span class="loadout-item" id="titleCourseLabel">Mt. Akina</span>
+        <span class="loadout-sep" aria-hidden="true">&middot;</span>
+        <span class="loadout-item" id="titleCarLabel">AE86 Trueno</span>
+        <span class="loadout-sep" aria-hidden="true">&middot;</span>
+        <span class="loadout-item" id="titleModeLabel">Time-Attack</span>
+        <span class="loadout-sep" aria-hidden="true">&middot;</span>
+        <span class="loadout-item" id="titleWeatherLabel">Dry</span>
+      </div>
+
+      <nav class="hero-actions" aria-label="Main menu">
+        <button type="button" class="hero-btn hero-btn-primary" id="btnTitlePlay" data-start="true">
+          <span class="hero-btn-content">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Play</span>
+          </span>
+          <span class="hero-key-hint">Enter</span>
+        </button>
+
+        <div class="hero-secondary-row">
+          <button type="button" class="hero-btn hero-btn-secondary" id="btnTitleSetup">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>Race Setup</span>
+          </button>
+
+          <button type="button" class="hero-btn hero-btn-secondary" id="btnTitleLeaderboard">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            <span>Leaderboard</span>
+            <span class="hero-count" id="titleLbCount">0</span>
+          </button>
+        </div>
+      </nav>
+    </section>
+
+    <footer class="title-footer">
+      <div class="title-hint">WASD or Arrows to drive &middot; Space handbrake &middot; 1&ndash;5 switch vehicle &middot; Esc pause</div>
+      <div class="title-record-peek" id="titleRecordPeek">
+        <span class="peek-label" id="titleRecordLabel">AE86 Best</span>
+        <span class="peek-value" id="titleRecordValue">--:--.--</span>
+      </div>
+    </footer>
+  </main>
+
+  <!-- STREAMLINED IN-GAME HUD -->
   <div id="hud">
     <div class="hud-top">
       <div class="telemetry-card" id="telemetryCard">
-        <div class="mode-badge" id="hudModeName">MT. AKINA // AE86</div>
-        <div class="stat-row">
-          <span class="stat-label" id="lblPrimary">RUN TIME</span>
+        <div class="mode-badge" id="hudModeName">MT. AKINA &middot; AE86</div>
+        <div class="stat-primary-row">
+          <span class="stat-label" id="lblPrimary">Run Time</span>
           <span class="stat-val highlight" id="valPrimary">00:00.00</span>
         </div>
         <div class="stat-row" id="deltaRow" style="display: none;">
-          <span class="stat-label">GHOST DELTA</span>
+          <span class="stat-label">Ghost Delta</span>
           <span class="stat-val" id="valDelta">+0.00s</span>
         </div>
-        <div class="stat-row">
-          <span class="stat-label" id="lblSecondary">CAR BEST</span>
-          <span class="stat-val" id="valSecondary">--:--.--</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label" id="lblTertiary">DRIFT SCORE</span>
-          <span class="stat-val" id="valTertiary">0</span>
+        <div class="stat-subgrid">
+          <div class="stat-mini">
+            <span class="stat-label" id="lblSecondary">AE86 Best</span>
+            <span class="stat-val-sm" id="valSecondary">--:--.--</span>
+          </div>
+          <div class="stat-mini">
+            <span class="stat-label" id="lblTertiary">Drift Score</span>
+            <span class="stat-val-sm" id="valTertiary">0</span>
+          </div>
         </div>
       </div>
 
       <div class="drift-panel inactive" id="driftPanel">
         <div class="drift-header">
-          <span id="driftStatusLbl">CHAIN DRIFT</span>
+          <span id="driftStatusLbl">Drift Chain</span>
           <span class="mult-badge" id="multVal">1x</span>
         </div>
         <div class="drift-pts" id="activeDriftVal">+0</div>
@@ -52,44 +131,46 @@
       <div class="minimap-box">
         <div class="minimap-title">
           <span id="minimapTitle">MT. AKINA</span>
-          <span id="minimapSub">NO GHOST</span>
+          <span id="minimapSub">No Ghost</span>
         </div>
-        <canvas id="minimapCanvas" width="164" height="164"></canvas>
+        <canvas id="minimapCanvas" width="156" height="156"></canvas>
       </div>
     </div>
 
     <!-- RALLY PACE-NOTE CALLOUT -->
     <div id="paceNote">
       <span class="pn-arrow" id="pnArrow">&laquo;</span>
-      <span class="pn-text" id="pnText">HAIRPIN LEFT</span>
+      <span class="pn-text" id="pnText">Hairpin Left</span>
     </div>
 
     <div id="bannerToast">
-      <div class="toast-sub" id="toastSub">SECTOR CLEARED</div>
-      <div class="toast-main" id="toastMain">TIGHT 180 HAIRPIN</div>
+      <div class="toast-sub" id="toastSub">Sector Cleared</div>
+      <div class="toast-main" id="toastMain">Tight 180 Hairpin</div>
     </div>
 
+    <!-- QUIET START-LINE PROMPT (ONLY VISIBLE BEFORE THROTTLE LAUNCH) -->
+    <div class="start-hint" id="startLineHint">Hold W or &uarr; to launch &middot; Space handbrake &middot; R quick retry</div>
+
     <div class="hud-bottom">
-      <div class="controls-bar">
-        <span><span class="key-pill">WASD / ARROWS</span>DRIVE</span>
-        <span><span class="key-pill">SPACE</span>HANDBRAKE</span>
-        <span><span class="key-pill">R</span>RETRY</span>
-        <span><span class="key-pill">M</span>MODE</span>
-        <span><span class="key-pill">L</span>BOARD</span>
-        <span><span class="key-pill">ESC</span>MENU</span>
-        <button type="button" class="hud-btn" id="btnTrackHud">MAP: MT. AKINA</button>
-        <button type="button" class="hud-btn" id="btnCarHud">VEHICLE: AE86</button>
-        <button type="button" class="hud-btn" id="btnWeatherHud">DRY</button>
-        <button type="button" class="hud-btn" id="btnLeaderboardHud">LEADERBOARD</button>
-        <button type="button" class="hud-btn" id="btnMute">SFX: ON</button>
-        <button type="button" class="hud-btn" id="btnMenu">PAUSE</button>
+      <div class="controls-bar" role="toolbar" aria-label="Quick race controls">
+        <button type="button" class="hud-btn" id="btnTrackHud">Mt. Akina</button>
+        <button type="button" class="hud-btn" id="btnCarHud">AE86</button>
+        <button type="button" class="hud-btn" id="btnWeatherHud">Dry</button>
+        <span class="hud-divider" aria-hidden="true"></span>
+        <button type="button" class="hud-btn" id="btnLeaderboardHud">Board</button>
+        <button type="button" class="hud-btn" id="btnMute">SFX On</button>
+        <button type="button" class="hud-btn hud-btn-pause" id="btnMenu">Pause</button>
       </div>
 
       <div class="speedo-card">
         <div class="speedo-top">
-          <span class="gear-box" id="gearVal">1</span>
-          <div>
-            <span class="speed-num" id="speedVal">0</span><span class="speed-unit">KM/H</span>
+          <div class="gear-wrap">
+            <span class="gear-label">Gear</span>
+            <span class="gear-box" id="gearVal">1</span>
+          </div>
+          <div class="speed-readout">
+            <span class="speed-num" id="speedVal">0</span>
+            <span class="speed-unit">KM/H</span>
           </div>
         </div>
         <div class="rpm-strip" id="rpmStrip"></div>
@@ -97,35 +178,40 @@
     </div>
   </div>
 
-  <!-- TITLE / PAUSE / LEADERBOARD / RUN SUMMARY OVERLAY -->
-  <div id="overlay">
+  <!-- SETUP / LEADERBOARD / PAUSE / RUN SUMMARY SHEET -->
+  <div id="overlay" class="hidden">
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="ovTitle">
       <div class="modal-header-row">
-        <div>
-          <div class="title-kicker" id="ovKicker">INITIAL D &amp; GRAND PRIX // 120HZ SPEC</div>
-          <h1 class="title-main" id="ovTitle">MIDNIGHT TOUGE</h1>
-        </div>
-        <div class="modal-tabs" role="tablist" aria-label="Menu views">
-          <button type="button" class="modal-tab active" id="tabSetup" role="tab" aria-selected="true" aria-controls="panelSetup">RACE SETUP</button>
-          <button type="button" class="modal-tab" id="tabLeaderboard" role="tab" aria-selected="false" aria-controls="panelLeaderboard">
-            ONLINE BOARD <span class="tab-badge" id="lbTabBadge">0</span>
+        <div class="modal-heading-group">
+          <button type="button" class="modal-back-btn" id="btnModalBack">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            <span id="btnModalBackLabel">Title</span>
           </button>
+          <div>
+            <div class="title-kicker" id="ovKicker">Race Configuration</div>
+            <h2 class="title-main" id="ovTitle">MIDNIGHT TOUGE</h2>
+          </div>
         </div>
-      </div>
 
-      <div class="title-desc" id="ovDesc">
-        Attack legendary Initial D mountain passes, the N&uuml;rburgring Nordschleife, or F1 Grand Prix circuits and compete on the live online per-car Time-Attack leaderboard.
+        <div class="modal-header-right">
+          <div class="modal-tabs" role="tablist" aria-label="Menu views">
+            <button type="button" class="modal-tab active" id="tabSetup" role="tab" aria-selected="true" aria-controls="panelSetup">Race Setup</button>
+            <button type="button" class="modal-tab" id="tabLeaderboard" role="tab" aria-selected="false" aria-controls="panelLeaderboard">
+              Leaderboard <span class="tab-badge" id="lbTabBadge">0</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="result-banner" id="resultBanner">
         <div class="res-row">
           <div>
-            <div class="res-headline" id="resHeadline">RUN COMPLETE!</div>
+            <div class="res-headline" id="resHeadline">Run Complete</div>
             <div class="res-details" id="resDetails"></div>
           </div>
           <div class="res-actions">
-            <button type="button" class="res-signin-btn hidden" id="btnResultSignIn">SIGN IN TO POST TIME</button>
-            <button type="button" class="res-board-btn" id="btnResultBoard">VIEW LEADERBOARD</button>
+            <button type="button" class="res-signin-btn hidden" id="btnResultSignIn">Sign In to Post Time</button>
+            <button type="button" class="res-board-btn" id="btnResultBoard">View Standings</button>
           </div>
         </div>
       </div>
@@ -134,115 +220,119 @@
       <div id="panelSetup" role="tabpanel" aria-labelledby="tabSetup">
         <div class="mode-grid">
           <button type="button" class="mode-card selected-ta" id="cardTimeAttack" aria-pressed="true">
-            <div class="mc-tag" id="taCardTag">MODE A // MT. AKINA + GHOST</div>
-            <div class="mc-title">TIME-ATTACK</div>
+            <div class="mc-top">
+              <div class="mc-title">Time-Attack</div>
+              <div class="mc-tag" id="taCardTag">Mt. Akina &middot; AE86 Ghost</div>
+            </div>
             <div class="mc-body">
-              Race iconic Touge &amp; GP courses against your car's cyan Ghost with live split deltas and a global per-car online leaderboard.
+              Race mountain passes and Grand Prix courses against your car&rsquo;s ghost with split deltas and live per-car rankings.
             </div>
             <div class="mc-record">
-              <span><span id="ovCarBestLbl">AE86 BEST</span>: <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
-              <span>COURSE DRIFT: <strong id="ovBestTaScore">0</strong></span>
+              <span><span id="ovCarBestLbl">AE86 Best</span> <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
+              <span>Course Drift <strong id="ovBestTaScore">0</strong></span>
             </div>
           </button>
 
           <button type="button" class="mode-card unlim-card" id="cardUnlimited" aria-pressed="false">
-            <div class="mc-tag">MODE B // PROCEDURAL SUDDEN-DEATH</div>
-            <div class="mc-title">UNLIMITED SHUFFLE</div>
+            <div class="mc-top">
+              <div class="mc-title">Unlimited Shuffle</div>
+              <div class="mc-tag">Procedural Sudden-Death</div>
+            </div>
             <div class="mc-body">
-              Endless C1-stitched Touge sectors streamed ahead. Heavy barrier impacts end the run&mdash;road narrows and tightens!
+              Endless chained mountain sectors streamed ahead as the road narrows. Heavy barrier impacts end the run.
             </div>
             <div class="mc-record">
-              <span>HIGH SCORE: <strong id="ovHighScore" class="cyan-txt">0</strong></span>
-              <span>MAX SECTORS: <strong id="ovMaxSectors">0</strong></span>
+              <span>High Score <strong id="ovHighScore" class="cyan-txt">0</strong></span>
+              <span>Max Sectors <strong id="ovMaxSectors">0</strong></span>
             </div>
           </button>
         </div>
 
         <!-- TIME-ATTACK COURSE SELECTOR -->
         <div class="setup-block" id="courseSelectBlock">
-          <div class="setup-label">TIME-ATTACK CIRCUIT / TOUGE <span class="label-hint">[CLICK TO SELECT]</span></div>
+          <div class="setup-label">Circuit <span class="label-hint">Time-Attack</span></div>
           <div class="track-grid" id="trackGrid">
             <button type="button" class="setup-pill active" id="btnTrackAKINA" data-track="AKINA">
-              <strong>MT. AKINA</strong>
-              <span>Initial D // 5 Hairpins</span>
+              <strong><span class="cat-dot dot-touge" aria-hidden="true"></span>Mt. Akina</strong>
+              <span>Touge &middot; 5 Hairpins</span>
             </button>
             <button type="button" class="setup-pill" id="btnTrackIROHAZAKA" data-track="IROHAZAKA">
-              <strong>IROHAZAKA</strong>
-              <span>Initial D // Switchbacks</span>
+              <strong><span class="cat-dot dot-touge" aria-hidden="true"></span>Irohazaka</strong>
+              <span>Touge &middot; Switchbacks</span>
             </button>
             <button type="button" class="setup-pill" id="btnTrackUSUI" data-track="USUI">
-              <strong>USUI PASS</strong>
-              <span>Initial D // C-121 Apex</span>
+              <strong><span class="cat-dot dot-touge" aria-hidden="true"></span>Usui Pass</strong>
+              <span>Touge &middot; C-121 Apex</span>
             </button>
             <button type="button" class="setup-pill gp-pill" id="btnTrackNURBURGRING" data-track="NURBURGRING">
-              <strong>NORDSCHLEIFE</strong>
-              <span>Green Hell // Karussell</span>
+              <strong><span class="cat-dot dot-gp" aria-hidden="true"></span>Nordschleife</strong>
+              <span>Grand Prix &middot; Karussell</span>
             </button>
             <button type="button" class="setup-pill gp-pill" id="btnTrackSPA" data-track="SPA">
-              <strong>SPA-FRANCORCHAMPS</strong>
-              <span>F1 GP // Eau Rouge</span>
+              <strong><span class="cat-dot dot-gp" aria-hidden="true"></span>Spa-Francorchamps</strong>
+              <span>Grand Prix &middot; Eau Rouge</span>
             </button>
             <button type="button" class="setup-pill gp-pill" id="btnTrackSUZUKA" data-track="SUZUKA">
-              <strong>SUZUKA CIRCUIT</strong>
-              <span>F1 GP // Esses &amp; 130R</span>
+              <strong><span class="cat-dot dot-gp" aria-hidden="true"></span>Suzuka Circuit</strong>
+              <span>Grand Prix &middot; Esses &amp; 130R</span>
             </button>
           </div>
         </div>
 
         <!-- GARAGE SELECTOR -->
         <div class="setup-block">
-          <div class="setup-label">CHASSIS SPEC <span class="label-hint">[KEYS 1-5]</span></div>
+          <div class="setup-label">Vehicle <span class="label-hint">Keys 1&ndash;5</span></div>
           <div class="car-grid" id="carGrid">
             <button type="button" class="setup-pill active" id="btnCarAE86" data-car="AE86">
-              <strong>AE86 TRUENO</strong>
-              <span>Balanced / Agile</span>
+              <strong><span class="cat-dot dot-ae86" aria-hidden="true"></span>AE86 Trueno</strong>
+              <span>Balanced &middot; Agile</span>
             </button>
             <button type="button" class="setup-pill" id="btnCarRX7" data-car="RX7">
-              <strong>RX-7 FD3S</strong>
+              <strong><span class="cat-dot dot-rx7" aria-hidden="true"></span>RX-7 FD3S</strong>
               <span>High-Angle Drift</span>
             </button>
             <button type="button" class="setup-pill" id="btnCarGTR" data-car="GTR">
-              <strong>GT-R R32</strong>
-              <span>Grip / Top Speed</span>
+              <strong><span class="cat-dot dot-gtr" aria-hidden="true"></span>GT-R R32</strong>
+              <span>AWD Grip &middot; Speed</span>
             </button>
             <button type="button" class="setup-pill f1-pill" id="btnCarF1" data-car="F1">
-              <strong>F1-V10 TROLL</strong>
-              <span>350 KM/H // Aero</span>
+              <strong><span class="cat-dot dot-f1" aria-hidden="true"></span>F1-V10 Troll</strong>
+              <span>350 km/h &middot; Aero</span>
             </button>
             <button type="button" class="setup-pill bike-pill" id="btnCarZXRR" data-car="ZXRR">
-              <strong>ZX-RR MOTOGP</strong>
-              <span>Kawasaki // 62&deg; Lean</span>
+              <strong><span class="cat-dot dot-bike" aria-hidden="true"></span>ZX-RR MotoGP</strong>
+              <span>62&deg; Lean Physics</span>
             </button>
           </div>
-          <div class="spec-summary" id="carSpecSummary">SPD: 184 KM/H  |  GRIP: HIGH  |  DRIFT: BALANCED</div>
+          <div class="spec-summary" id="carSpecSummary">184 km/h Top Speed &middot; High Grip &middot; Balanced Drift &middot; 5-Speed</div>
         </div>
 
         <!-- WEATHER & PACE NOTES -->
         <div class="setup-row">
-          <div class="setup-group small-group">
-            <div class="setup-label">SURFACE <span class="label-hint">[T]</span></div>
-            <div class="two-grid">
-              <button type="button" class="setup-pill active" id="btnWeatherDry">
-                <strong>DRY</strong>
-                <span>Max Grip</span>
+          <div class="setup-group">
+            <div class="setup-label">Surface <span class="label-hint">Key T</span></div>
+            <div class="seg-control">
+              <button type="button" class="seg-btn active" id="btnWeatherDry">
+                <span>Dry Asphalt</span>
+                <small>Max grip</small>
               </button>
-              <button type="button" class="setup-pill" id="btnWeatherRain">
-                <strong>RAIN</strong>
-                <span>Slick / Wet</span>
+              <button type="button" class="seg-btn" id="btnWeatherRain">
+                <span>Midnight Rain</span>
+                <small>Slick surface</small>
               </button>
             </div>
           </div>
 
-          <div class="setup-group small-group">
-            <div class="setup-label">PACE NOTES</div>
-            <div class="two-grid">
-              <button type="button" class="setup-pill active" id="btnPaceOn">
-                <strong>ON</strong>
-                <span>Turn Arrows</span>
+          <div class="setup-group">
+            <div class="setup-label">Pace Notes</div>
+            <div class="seg-control">
+              <button type="button" class="seg-btn active" id="btnPaceOn">
+                <span>Enabled</span>
+                <small>Corner alerts</small>
               </button>
-              <button type="button" class="setup-pill" id="btnPaceOff">
-                <strong>OFF</strong>
-                <span>Clean HUD</span>
+              <button type="button" class="seg-btn" id="btnPaceOff">
+                <span>Hidden</span>
+                <small>Minimal HUD</small>
               </button>
             </div>
           </div>
@@ -253,38 +343,38 @@
       <div id="panelLeaderboard" class="lb-panel hidden" role="tabpanel" aria-labelledby="tabLeaderboard">
         <div class="lb-auth-bar">
           <div class="lb-auth-info" id="lbAuthSignedOut">
-            <span class="lb-live-tag">ONLINE</span>
-            <span>SIGN IN WITH GOOGLE TO POST YOUR PER-CAR TIME-ATTACK RECORDS</span>
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Sign in with Google to submit your per-car Time-Attack records online.</span>
           </div>
           <div class="lb-auth-info hidden" id="lbAuthSignedIn">
-            <span class="lb-live-tag">DRIVER</span>
-            <label class="callsign-label" for="inputCallsign">CALLSIGN</label>
+            <span class="status-dot active" aria-hidden="true"></span>
+            <label class="callsign-label" for="inputCallsign">Callsign</label>
             <input type="text" id="inputCallsign" class="callsign-input" maxlength="16" autocomplete="off" spellcheck="false" placeholder="DRIVER">
           </div>
           <div class="lb-auth-actions">
-            <button type="button" class="lb-auth-btn" id="btnGoogleSignIn">SIGN IN WITH GOOGLE</button>
-            <button type="button" class="lb-signout-btn hidden" id="btnGoogleSignOut">SIGN OUT</button>
+            <button type="button" class="lb-auth-btn" id="btnGoogleSignIn">Sign In with Google</button>
+            <button type="button" class="lb-signout-btn hidden" id="btnGoogleSignOut">Sign Out</button>
           </div>
         </div>
 
         <div class="lb-course-bar" id="lbCourseBar" aria-label="Select leaderboard course"></div>
 
-        <div class="lb-section-label">CAR CLASS RECORDS &mdash; <span id="lbActiveCourseName">MT. AKINA</span> <span class="label-hint">[LIVE ONLINE // CLICK CAR TO FILTER]</span></div>
+        <div class="lb-section-label"><span>Class Records &mdash; <span id="lbActiveCourseName">Mt. Akina</span></span><span class="label-hint">Click a vehicle to filter</span></div>
         <div class="lb-car-summary" id="lbCarSummary"></div>
 
         <div class="lb-toolbar">
           <div class="lb-filter-group" id="lbCarFilters" aria-label="Filter leaderboard by vehicle"></div>
           <div class="lb-controls-right">
             <div class="lb-seg-group" role="group" aria-label="Sort leaderboard">
-              <button type="button" class="lb-chip active" id="btnLbSortTime">TIME</button>
-              <button type="button" class="lb-chip" id="btnLbSortDrift">DRIFT</button>
+              <button type="button" class="lb-chip active" id="btnLbSortTime">Time</button>
+              <button type="button" class="lb-chip" id="btnLbSortDrift">Drift</button>
             </div>
             <div class="lb-seg-group" role="group" aria-label="Filter driver scope">
-              <button type="button" class="lb-chip active" id="btnLbScopeAll">GLOBAL</button>
-              <button type="button" class="lb-chip" id="btnLbScopePlayer">MY TIMES</button>
+              <button type="button" class="lb-chip active" id="btnLbScopeAll">Global</button>
+              <button type="button" class="lb-chip" id="btnLbScopePlayer">My Times</button>
             </div>
-            <button type="button" class="lb-clear-btn hidden" id="btnLbClear">DELETE MY TIMES</button>
-            <button type="button" class="lb-clear-btn hidden" id="btnLbAdminReset">RESET COURSE</button>
+            <button type="button" class="lb-clear-btn hidden" id="btnLbClear">Delete My Times</button>
+            <button type="button" class="lb-clear-btn hidden" id="btnLbAdminReset">Reset Course</button>
           </div>
         </div>
 
@@ -293,27 +383,29 @@
             <thead>
               <tr>
                 <th>#</th>
-                <th>VEHICLE</th>
-                <th>DRIVER</th>
-                <th class="num-col">TIME</th>
-                <th class="num-col">DRIFT</th>
-                <th>SURFACE</th>
+                <th>Vehicle</th>
+                <th>Driver</th>
+                <th class="num-col">Time</th>
+                <th class="num-col">Drift</th>
+                <th>Surface</th>
               </tr>
             </thead>
             <tbody id="lbTableBody"></tbody>
           </table>
           <div class="lb-empty hidden" id="lbEmptyState">
-            NO ONLINE RUNS ON THIS CIRCUIT YET. SIGN IN &amp; LAUNCH TIME-ATTACK TO CLAIM #1.
+            No online runs on this circuit yet. Sign in and launch Time-Attack to claim #1.
           </div>
         </div>
       </div>
 
       <div class="modal-footer">
         <div class="controls-summary">
-          <div><span class="key-pill">W / UP</span>Gas &nbsp; <span class="key-pill">S / DOWN</span>Brake &nbsp; <span class="key-pill">A D / L R</span>Steer</div>
-          <div><span class="key-pill">SPACE</span>Handbrake &nbsp; <span class="key-pill">R</span>Retry &nbsp; <span class="key-pill">L</span>Board &nbsp; <span class="key-pill">T</span>Rain</div>
+          W/S Gas &amp; Brake &middot; A/D Steer &middot; Space Handbrake &middot; R Retry &middot; L Board &middot; T Rain
         </div>
-        <button type="button" class="start-btn" id="btnStartRun" data-start="true">LAUNCH RUN [ENTER]</button>
+        <div class="modal-footer-actions">
+          <button type="button" class="footer-ghost-btn hidden" id="btnReturnTitle">Title Screen</button>
+          <button type="button" class="start-btn" id="btnStartRun">Launch Run</button>
+        </div>
       </div>
     </div>
   </div>
