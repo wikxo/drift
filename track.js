@@ -1,30 +1,33 @@
-(function () {
-  'use strict';
+export const NODE_STEP = 24; // Uniform centerline arc-length spacing in px
+export const PASS_AXIS = -Math.PI * 0.5; // -Y: Car launches UP the screen
+const MAX_REL_ANGLE = 1.33; // Used only for procedural Unlimited mode to prevent overlap
 
-  const NODE_STEP = 24; // Uniform centerline arc-length spacing in px
-  const PASS_AXIS = -Math.PI * 0.5; // -Y: Car launches UP the screen
-  const MAX_REL_ANGLE = 1.33; // Used only for procedural Unlimited mode to prevent overlap
+// ==========================================================================
+// PROCEDURAL WEB AUDIO SYNTHESIZER
+// ==========================================================================
+export class TougeAudio {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.initialized = false;
+    this.noiseBuf = null;
+  }
 
-  // ==========================================================================
-  // PROCEDURAL WEB AUDIO SYNTHESIZER
-  // ==========================================================================
-  class TougeAudio {
-    constructor() {
-      this.ctx = null;
-      this.muted = false;
-      this.initialized = false;
-      this.noiseBuf = null;
-    }
-
-    init() {
-      if (this.initialized) {
-        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-        return;
+  init() {
+    if (this.initialized) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
       }
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
+      return;
+    }
+    const AudioCtx = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+    if (!AudioCtx) return;
 
+    try {
       this.ctx = new AudioCtx();
+    } catch {
+      return;
+    }
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.40;
       this.master.connect(this.ctx.destination);
@@ -220,7 +223,7 @@
   // ==========================================================================
   // C1-CONTINUOUS CLOTHOID / SPLINE TRACK BUILDER
   // ==========================================================================
-  class TrackBuilder {
+  export class TrackBuilder {
     constructor(clampAngle = true) {
       this.clampAngle = clampAngle;
       this.reset(114);
@@ -732,7 +735,15 @@
     });
   }
 
-  const COURSE_ORDER = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+  export const COURSE_ORDER = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+  export const SECTOR_POOL = [
+    'WIDE_SWEEPER',
+    'TIGHT_HAIRPIN',
+    'CHICANE_SBEND',
+    'HIGH_SPEED_KINK',
+    'DOUBLE_APEX'
+  ];
+
   const COURSE_BUILDERS = {
     AKINA: buildAkinaTrack,
     IROHAZAKA: buildIrohazakaTrack,
@@ -743,7 +754,7 @@
   };
 
   const courseCache = {};
-  function getCourse(courseId) {
+  export function getCourse(courseId) {
     const id = COURSE_BUILDERS[courseId] ? courseId : 'AKINA';
     if (!courseCache[id]) {
       courseCache[id] = COURSE_BUILDERS[id]();
@@ -751,19 +762,16 @@
     return courseCache[id];
   }
 
-  window.TougeCore = {
+  export const TougeCore = {
     NODE_STEP,
     PASS_AXIS,
     COURSE_ORDER,
-    SECTOR_POOL: [
-      'WIDE_SWEEPER',
-      'TIGHT_HAIRPIN',
-      'CHICANE_SBEND',
-      'HIGH_SPEED_KINK',
-      'DOUBLE_APEX'
-    ],
+    SECTOR_POOL,
     TougeAudio,
     TrackBuilder,
     getCourse
   };
-})();
+
+  if (typeof window !== 'undefined') {
+    window.TougeCore = TougeCore;
+  }

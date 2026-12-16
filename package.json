@@ -1,0 +1,17 @@
+{
+  "name": "midnight-touge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --port=3000 --host=0.0.0.0",
+    "lint": "node --check track.js && node --check leaderboard.js && node --check game.js",
+    "test": "node --test tests/touge.test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "vite": "^8.4.4"
+  }
+}

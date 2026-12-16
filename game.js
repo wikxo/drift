@@ -1,105 +1,119 @@
-(function () {
-  'use strict';
-const {
-    NODE_STEP, PASS_AXIS, SECTOR_POOL,
-    TougeAudio, TrackBuilder
-  } = window.TougeCore;
-  const COURSE_ORDER = window.TougeCore.COURSE_ORDER || ['AKINA'];
-  const getCourse = window.TougeCore.getCourse || function () {
-    const t = window.TougeCore.buildFixedTimeAttackTrack();
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const n of t.nodes) {
-      if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
-      if (n.y < minY) minY = n.y; if (n.y > maxY) maxY = n.y;
-    }
-    return { ...t, id: 'AKINA', name: 'MT. AKINA', tag: 'INITIAL D', category: 'TOUGE', hasGutters: true, bounds: { minX, maxX, minY, maxY } };
-  };
-  const FIXED_DT = 1 / 120;
-  const GHOST_STRIDE = 2; // 60Hz ghost frames
-  const MODE_TA = 'TIME_ATTACK';
-  const MODE_UNLIM = 'UNLIMITED';
-  const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
-  const GUTTER_KAPPA_MIN = 0.0024;
+import {
+  NODE_STEP,
+  PASS_AXIS,
+  COURSE_ORDER,
+  SECTOR_POOL,
+  TougeAudio,
+  TrackBuilder,
+  getCourse
+} from './track.js';
+import {
+  LEADERBOARD_STORAGE_KEY,
+  CAR_META,
+  formatTime,
+  sanitizeGhost,
+  normalizeLeaderboardStore,
+  recordTimeAttackEntry,
+  queryLeaderboard,
+  getCarClassSummary,
+  getPersonalCourseStats,
+  clearCoursePlayerEntries,
+  computeGhostDelta,
+  clampStartBarricadePos
+} from './leaderboard.js';
 
-  const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
-  const CAR_PRESETS = {
-    AE86: {
-      short: 'AE86', name: 'AE86 TRUENO',
-      summary: 'SPD: 184 KM/H  |  GRIP: HIGH  |  DRIFT: BALANCED  |  5-SPD',
-      maxSpeed: 750, accel: 590, brakePower: 720, turnRate: 1.98, steerRate: 5.2,
-      latGrip: 780, slideGripDrop: 355, hbGrip: 245, driftKick: 1.85, downforce: 0,
-      gears: 5, audioPitch: 1.0, isF1: false, halfLen: 22.0, halfWid: 11.0,
-      bodyColor: '#eef2f9', roofColor: '#dfe6f2', trimColor: '#181c24', stripe: true, wing: false
-    },
-    RX7: {
-      short: 'RX-7', name: 'RX-7 FD3S',
-      summary: 'SPD: 189 KM/H  |  GRIP: LOOSE  |  DRIFT: EXTREME ANGLE  |  5-SPD',
-      maxSpeed: 770, accel: 615, brakePower: 740, turnRate: 2.08, steerRate: 5.5,
-      latGrip: 710, slideGripDrop: 385, hbGrip: 210, driftKick: 2.18, downforce: 0,
-      gears: 5, audioPitch: 1.16, isF1: false, halfLen: 22.0, halfWid: 11.0,
-      bodyColor: '#ffd43b', roofColor: '#f0be1c', trimColor: '#1a1c22', stripe: false, wing: true
-    },
-    GTR: {
-      short: 'GT-R', name: 'GT-R R32',
-      summary: 'SPD: 198 KM/H  |  GRIP: AWD RAIL  |  DRIFT: CONTROLLED  |  5-SPD',
-      maxSpeed: 810, accel: 655, brakePower: 790, turnRate: 1.94, steerRate: 5.4,
-      latGrip: 895, slideGripDrop: 285, hbGrip: 285, driftKick: 1.52, downforce: 180,
-      gears: 5, audioPitch: 0.94, isF1: false, halfLen: 22.0, halfWid: 11.0,
-      bodyColor: '#6f7c8c', roofColor: '#8795a6', trimColor: '#151922', stripe: false, wing: true
-    },
-    F1: {
-      short: 'F1-V10', name: 'F1-V10 TROLL SPEC',
-      summary: 'SPD: 350 KM/H  |  0-200: 2.1s  |  5G AERO DOWNFORCE  |  8-SPD V10',
-      maxSpeed: 1430, accel: 1520, brakePower: 1950, turnRate: 2.85, steerRate: 11.5,
-      latGrip: 1950, slideGripDrop: 240, hbGrip: 520, driftKick: 1.35, downforce: 1650,
-      gears: 8, audioPitch: 2.32, isF1: true, halfLen: 25.5, halfWid: 12.8,
-      bodyColor: '#dc142c', roofColor: '#11151d', trimColor: '#11151d', stripe: false, wing: true
-    },
-    ZXRR: {
-      short: 'ZX-RR', name: 'KAWASAKI ZX-RR MOTOGP',
-      summary: 'SPD: 342 KM/H  |  LEAN: 62° CAMBER PHYSICS  |  KNEE-DOWN SPARKS  |  6-SPD',
-      maxSpeed: 1395, accel: 1460, brakePower: 1420, turnRate: 2.35, steerRate: 6.5,
-      latGrip: 1480, slideGripDrop: 210, hbGrip: 460, driftKick: 1.15, downforce: 420,
-      gears: 6, audioPitch: 1.92, isF1: false, isBike: true,
-      halfLen: 18.5, halfWid: 5.2, // Razor-thin 2-wheel hitbox!
-      bodyColor: '#39e75f', roofColor: '#12161f', trimColor: '#10141c', stripe: false, wing: false
-    }
-  };
+const FIXED_DT = 1 / 120;
+const GHOST_STRIDE = 2; // 60Hz ghost frames
+const MODE_TA = 'TIME_ATTACK';
+const MODE_UNLIM = 'UNLIMITED';
+const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
+const GUTTER_KAPPA_MIN = 0.0024;
 
-  function loadStorage(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw !== null ? JSON.parse(raw) : fallback;
-    } catch (e) { return fallback; }
+const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'F1', 'ZXRR'];
+const CAR_PRESETS = {
+  AE86: {
+    short: 'AE86', name: 'AE86 TRUENO',
+    summary: 'SPD: 184 KM/H  |  GRIP: HIGH  |  DRIFT: BALANCED  |  5-SPD',
+    maxSpeed: 750, accel: 590, brakePower: 720, turnRate: 1.98, steerRate: 5.2,
+    latGrip: 780, slideGripDrop: 355, hbGrip: 245, driftKick: 1.85, downforce: 0,
+    gears: 5, audioPitch: 1.0, isF1: false, halfLen: 22.0, halfWid: 11.0,
+    bodyColor: '#eef2f9', roofColor: '#dfe6f2', trimColor: '#181c24', stripe: true, wing: false
+  },
+  RX7: {
+    short: 'RX-7', name: 'RX-7 FD3S',
+    summary: 'SPD: 189 KM/H  |  GRIP: LOOSE  |  DRIFT: EXTREME ANGLE  |  5-SPD',
+    maxSpeed: 770, accel: 615, brakePower: 740, turnRate: 2.08, steerRate: 5.5,
+    latGrip: 710, slideGripDrop: 385, hbGrip: 210, driftKick: 2.18, downforce: 0,
+    gears: 5, audioPitch: 1.16, isF1: false, halfLen: 22.0, halfWid: 11.0,
+    bodyColor: '#ffd43b', roofColor: '#f0be1c', trimColor: '#1a1c22', stripe: false, wing: true
+  },
+  GTR: {
+    short: 'GT-R', name: 'GT-R R32',
+    summary: 'SPD: 198 KM/H  |  GRIP: AWD RAIL  |  DRIFT: CONTROLLED  |  5-SPD',
+    maxSpeed: 810, accel: 655, brakePower: 790, turnRate: 1.94, steerRate: 5.4,
+    latGrip: 895, slideGripDrop: 285, hbGrip: 285, driftKick: 1.52, downforce: 180,
+    gears: 5, audioPitch: 0.94, isF1: false, halfLen: 22.0, halfWid: 11.0,
+    bodyColor: '#6f7c8c', roofColor: '#8795a6', trimColor: '#151922', stripe: false, wing: true
+  },
+  F1: {
+    short: 'F1-V10', name: 'F1-V10 TROLL SPEC',
+    summary: 'SPD: 350 KM/H  |  0-200: 2.1s  |  5G AERO DOWNFORCE  |  8-SPD V10',
+    maxSpeed: 1430, accel: 1520, brakePower: 1950, turnRate: 2.85, steerRate: 11.5,
+    latGrip: 1950, slideGripDrop: 240, hbGrip: 520, driftKick: 1.35, downforce: 1650,
+    gears: 8, audioPitch: 2.32, isF1: true, halfLen: 25.5, halfWid: 12.8,
+    bodyColor: '#dc142c', roofColor: '#11151d', trimColor: '#11151d', stripe: false, wing: true
+  },
+  ZXRR: {
+    short: 'ZX-RR', name: 'KAWASAKI ZX-RR MOTOGP',
+    summary: 'SPD: 342 KM/H  |  LEAN: 62° CAMBER PHYSICS  |  KNEE-DOWN SPARKS  |  6-SPD',
+    maxSpeed: 1395, accel: 1460, brakePower: 1420, turnRate: 2.35, steerRate: 6.5,
+    latGrip: 1480, slideGripDrop: 210, hbGrip: 460, driftKick: 1.15, downforce: 420,
+    gears: 6, audioPitch: 1.92, isF1: false, isBike: true,
+    halfLen: 18.5, halfWid: 5.2,
+    bodyColor: '#39e75f', roofColor: '#12161f', trimColor: '#10141c', stripe: false, wing: false
   }
+};
 
-  function saveStorage(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+function loadStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw !== null ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
   }
+}
 
-  function getCourseStorageKeys(courseId) {
-    if (courseId === 'AKINA') {
-      return {
-        bestTime: 'touge_ta_best_time_v2',
-        bestScore: 'touge_ta_best_score_v2',
-        ghost: 'touge_ta_ghost_v2'
-      };
-    }
-    const low = courseId.toLowerCase();
+function saveStorage(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {}
+}
+
+function removeStorage(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+
+function getLegacyCourseStorageKeys(courseId) {
+  if (courseId === 'AKINA') {
     return {
-      bestTime: `touge_ta_best_time_${low}_v3`,
-      bestScore: `touge_ta_best_score_${low}_v3`,
-      ghost: `touge_ta_ghost_${low}_v3`
+      bestTime: 'touge_ta_best_time_v2',
+      bestScore: 'touge_ta_best_score_v2',
+      ghost: 'touge_ta_ghost_v2'
     };
   }
+  const low = courseId.toLowerCase();
+  return {
+    bestTime: `touge_ta_best_time_${low}_v3`,
+    bestScore: `touge_ta_best_score_${low}_v3`,
+    ghost: `touge_ta_ghost_${low}_v3`
+  };
+}
 
-  function formatTime(sec) {
-    if (sec === null || sec === undefined || !isFinite(sec)) return '--:--.--';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    const cs = Math.floor((sec - Math.floor(sec)) * 100);
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
-  }
+function getCarGhostStorageKey(courseId, carKey) {
+  return `touge_ta_ghost_${courseId.toLowerCase()}_${carKey.toLowerCase()}_v4`;
+}
 
   function lerpAngle(a, b, t) {
     let d = b - a;
@@ -117,11 +131,13 @@ const {
   const miniCtx = miniCanvas.getContext('2d');
   const audio = new TougeAudio();
 
+  let initialized = false;
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(window.innerWidth * dpr);
     canvas.height = Math.floor(window.innerHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (initialized) renderIdleFrame();
   }
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
@@ -149,13 +165,17 @@ const {
     paceNote: $('paceNote'), pnArrow: $('pnArrow'), pnText: $('pnText'),
     bannerToast: $('bannerToast'), toastSub: $('toastSub'), toastMain: $('toastMain'),
     btnTrackHud: $('btnTrackHud'), btnCarHud: $('btnCarHud'),
-    btnWeatherHud: $('btnWeatherHud'), btnMute: $('btnMute'), btnMenu: $('btnMenu'),
+    btnWeatherHud: $('btnWeatherHud'), btnLeaderboardHud: $('btnLeaderboardHud'),
+    btnMute: $('btnMute'), btnMenu: $('btnMenu'),
     gearVal: $('gearVal'), speedVal: $('speedVal'),
     overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
+    btnResultBoard: $('btnResultBoard'),
+    tabSetup: $('tabSetup'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
+    panelSetup: $('panelSetup'), panelLeaderboard: $('panelLeaderboard'),
     cardTimeAttack: $('cardTimeAttack'), taCardTag: $('taCardTag'), cardUnlimited: $('cardUnlimited'),
     courseSelectBlock: $('courseSelectBlock'), trackGrid: $('trackGrid'), carGrid: $('carGrid'),
-    ovBestTime: $('ovBestTime'), ovBestTaScore: $('ovBestTaScore'),
+    ovCarBestLbl: $('ovCarBestLbl'), ovBestTime: $('ovBestTime'), ovBestTaScore: $('ovBestTaScore'),
     ovHighScore: $('ovHighScore'), ovMaxSectors: $('ovMaxSectors'),
     btnTrackAKINA: $('btnTrackAKINA'), btnTrackIROHAZAKA: $('btnTrackIROHAZAKA'),
     btnTrackUSUI: $('btnTrackUSUI'), btnTrackNURBURGRING: $('btnTrackNURBURGRING'),
@@ -165,11 +185,16 @@ const {
     carSpecSummary: $('carSpecSummary'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
+    lbCourseBar: $('lbCourseBar'), lbActiveCourseName: $('lbActiveCourseName'),
+    lbCarSummary: $('lbCarSummary'), lbCarFilters: $('lbCarFilters'),
+    btnLbSortTime: $('btnLbSortTime'), btnLbSortDrift: $('btnLbSortDrift'),
+    btnLbScopeAll: $('btnLbScopeAll'), btnLbScopePlayer: $('btnLbScopePlayer'),
+    btnLbClear: $('btnLbClear'), lbTableBody: $('lbTableBody'), lbEmptyState: $('lbEmptyState'),
     btnStartRun: $('btnStartRun')
   };
 
   // ==========================================================================
-  // STATE, PER-COURSE RECORDS & TRACK BUFFERS
+  // STATE, TIME-ATTACK LEADERBOARD, PER-CAR GHOSTS & TRACK BUFFERS
   // ==========================================================================
   let gameMode = MODE_TA;
   let selectedCourseKey = 'AKINA';
@@ -178,29 +203,117 @@ const {
   let isRain = false;
   let paceNotesEnabled = true;
   let overlayOpen = true;
+  let hasLaunchedOnce = false;
   let runFinished = false;
   let runCrashed = false;
   let runStarted = false;
   let tickCount = 0;
   let runTime = 0;
+  let crashMenuTimer = null;
 
-  const courseRecordsMap = {};
-  function getActiveCourseRecord() {
-    if (!courseRecordsMap[selectedCourseKey]) {
-      const sk = getCourseStorageKeys(selectedCourseKey);
-      courseRecordsMap[selectedCourseKey] = {
-        bestTime: loadStorage(sk.bestTime, null),
-        bestScore: loadStorage(sk.bestScore, 0),
-        ghost: loadStorage(sk.ghost, null)
-      };
+  let activeModalTab = 'SETUP';
+  let lbCourseKey = 'AKINA';
+  let lbCarFilter = 'ALL';
+  let lbSortBy = 'TIME';
+  let lbScope = 'ALL';
+  let latestRunId = null;
+  let clearArmed = false;
+  let clearArmTimer = null;
+
+  const leaderboardStore = normalizeLeaderboardStore(loadStorage(LEADERBOARD_STORAGE_KEY, null));
+  const carGhostCache = {};
+
+  // One-time migration of legacy per-course Time-Attack records into per-car leaderboard
+  (function migrateLegacyRecords() {
+    let changed = false;
+    for (const cKey of COURSE_ORDER) {
+      if (leaderboardStore.courses[cKey] && leaderboardStore.courses[cKey].length > 0) continue;
+      const legacy = getLegacyCourseStorageKeys(cKey);
+      const oldTime = loadStorage(legacy.bestTime, null);
+      const oldScore = loadStorage(legacy.bestScore, 0);
+      if (typeof oldTime === 'number' && Number.isFinite(oldTime) && oldTime > 0) {
+        recordTimeAttackEntry(leaderboardStore, {
+          courseId: cKey,
+          carKey: 'AE86',
+          time: oldTime,
+          driftScore: Number.isFinite(Number(oldScore)) ? Number(oldScore) : 0,
+          weather: 'DRY'
+        });
+        const oldGhost = sanitizeGhost(loadStorage(legacy.ghost, null));
+        if (oldGhost) {
+          saveStorage(getCarGhostStorageKey(cKey, 'AE86'), oldGhost);
+        }
+        changed = true;
+      }
     }
-    return courseRecordsMap[selectedCourseKey];
+    if (changed) saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
+  })();
+
+  function getCarGhost(courseId, carKey) {
+    const cacheKey = `${courseId}::${carKey}`;
+    if (!(cacheKey in carGhostCache)) {
+      carGhostCache[cacheKey] = sanitizeGhost(loadStorage(getCarGhostStorageKey(courseId, carKey), null));
+    }
+    return carGhostCache[cacheKey];
+  }
+
+  function saveCarGhost(courseId, carKey, ghostFrames) {
+    const clean = sanitizeGhost(ghostFrames);
+    const cacheKey = `${courseId}::${carKey}`;
+    carGhostCache[cacheKey] = clean;
+    if (clean) saveStorage(getCarGhostStorageKey(courseId, carKey), clean);
+    else removeStorage(getCarGhostStorageKey(courseId, carKey));
+  }
+
+  function clearCourseCarGhosts(courseId) {
+    for (const cKey of CAR_ORDER) {
+      const cacheKey = `${courseId}::${cKey}`;
+      carGhostCache[cacheKey] = null;
+      removeStorage(getCarGhostStorageKey(courseId, cKey));
+    }
+  }
+
+  function getActiveCourseRecord() {
+    const carStats = getPersonalCourseStats(leaderboardStore, selectedCourseKey, selectedCarKey);
+    const courseStats = getPersonalCourseStats(leaderboardStore, selectedCourseKey, null);
+    return {
+      bestTime: carStats.bestTime,
+      bestScore: courseStats.bestScore,
+      carBestScore: carStats.bestScore,
+      overallBestTime: courseStats.bestTime,
+      ghost: getCarGhost(selectedCourseKey, selectedCarKey)
+    };
+  }
+
+  function safeNonNegInt(val) {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
   }
 
   const unlimRecords = {
-    highScore: loadStorage('touge_unlim_high_score_v2', 0),
-    maxSectors: loadStorage('touge_unlim_max_sectors_v2', 0)
+    highScore: safeNonNegInt(loadStorage('touge_unlim_high_score_v2', 0)),
+    maxSectors: safeNonNegInt(loadStorage('touge_unlim_max_sectors_v2', 0))
   };
+
+  function syncBodyState() {
+    if (!overlayOpen) {
+      document.body.dataset.state = 'playing';
+    } else if (runFinished || runCrashed) {
+      document.body.dataset.state = 'gameover';
+    } else if (hasLaunchedOnce) {
+      document.body.dataset.state = 'paused';
+    } else {
+      document.body.dataset.state = 'title';
+    }
+  }
+
+  function clearInputKeys() {
+    keys.up = false;
+    keys.down = false;
+    keys.left = false;
+    keys.right = false;
+    keys.handbrake = false;
+  }
 
   const unlimBuilder = new TrackBuilder(true);
   let activeNodes = activeCourse.nodes;
@@ -232,7 +345,7 @@ const {
   const car = {
     x: 0, y: 0, prevX: 0, prevY: 0, vx: 0, vy: 0,
     angle: PASS_AXIS, prevAngle: PASS_AXIS, angVel: 0, steer: 0,
-    bodyRoll: 0, prevBodyRoll: 0, leanAngle: 0, prevLean: 0, wheelie: 0,
+    bodyRoll: 0, prevBodyRoll: 0, leanAngle: 0, prevLean: 0, wheelie: 0, prevWheelie: 0,
     vForward: 0, vLat: 0, speed: 0, slipAngle: 0,
     isDrifting: false, braking: false, handbraking: false,
     inGutter: false, rotorGlow: 0, rpmNorm: 0.2, gear: 1, prevGear: 1, prevThrottle: 0,
@@ -284,8 +397,10 @@ const {
 
   function findClosestTrackProjection(px, py, hintIdx) {
     const nodes = activeNodes;
-    const searchStart = Math.max(0, hintIdx - 22);
-    const searchEnd = Math.min(nodes.length - 2, hintIdx + 40);
+    const maxSegIdx = Math.max(0, nodes.length - 2);
+    const safeHint = Math.max(0, Math.min(maxSegIdx, hintIdx || 0));
+    const searchStart = Math.max(0, Math.min(maxSegIdx, safeHint - 22));
+    const searchEnd = Math.max(searchStart, Math.min(maxSegIdx, safeHint + 40));
 
     let bestIdx = searchStart;
     let bestDistSq = Infinity;
@@ -378,6 +493,215 @@ const {
     floatingPopups.push({ x, y, text, color, life: 0.95, maxLife: 0.95 });
   }
 
+  function resetClearArm() {
+    clearArmed = false;
+    if (clearArmTimer) {
+      clearTimeout(clearArmTimer);
+      clearArmTimer = null;
+    }
+    if (dom.btnLbClear) {
+      dom.btnLbClear.classList.remove('armed');
+      dom.btnLbClear.textContent = 'CLEAR MY TIMES';
+    }
+  }
+
+  function setModalTab(tabName) {
+    activeModalTab = tabName === 'LEADERBOARD' ? 'LEADERBOARD' : 'SETUP';
+    const isBoard = activeModalTab === 'LEADERBOARD';
+    if (dom.tabSetup) {
+      dom.tabSetup.classList.toggle('active', !isBoard);
+      dom.tabSetup.setAttribute('aria-selected', String(!isBoard));
+    }
+    if (dom.tabLeaderboard) {
+      dom.tabLeaderboard.classList.toggle('active', isBoard);
+      dom.tabLeaderboard.setAttribute('aria-selected', String(isBoard));
+    }
+    if (dom.panelSetup) dom.panelSetup.classList.toggle('hidden', isBoard);
+    if (dom.panelLeaderboard) dom.panelLeaderboard.classList.toggle('hidden', !isBoard);
+    if (isBoard) {
+      renderLeaderboardUI();
+    } else {
+      resetClearArm();
+    }
+  }
+
+  function renderLeaderboardUI() {
+    if (!dom.lbTableBody) return;
+    const lbCourse = getCourse(lbCourseKey);
+    if (dom.lbActiveCourseName) dom.lbActiveCourseName.textContent = lbCourse.name;
+
+    // Course switcher strip
+    if (dom.lbCourseBar) {
+      dom.lbCourseBar.innerHTML = '';
+      for (const cKey of COURSE_ORDER) {
+        const course = getCourse(cKey);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `lb-course-btn${lbCourseKey === cKey ? ' active' : ''}`;
+        btn.textContent = course.name;
+        btn.setAttribute('aria-pressed', String(lbCourseKey === cKey));
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          audio.init();
+          lbCourseKey = cKey;
+          resetClearArm();
+          renderLeaderboardUI();
+          btn.blur();
+        });
+        dom.lbCourseBar.appendChild(btn);
+      }
+    }
+
+    // Per-car class summary strip
+    const summaries = getCarClassSummary(leaderboardStore, lbCourseKey, CAR_ORDER);
+    if (dom.lbCarSummary) {
+      dom.lbCarSummary.innerHTML = '';
+      for (const s of summaries) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `lb-car-card car-${s.carKey}${lbCarFilter === s.carKey ? ' active' : ''}`;
+        card.setAttribute('aria-pressed', String(lbCarFilter === s.carKey));
+        card.innerHTML = `
+          <div class="lb-cc-head">
+            <span>${s.short}</span>
+            <span class="lb-cc-runs">${s.runCount} ${s.runCount === 1 ? 'RUN' : 'RUNS'}</span>
+          </div>
+          <div class="lb-cc-time${s.bestTime === null ? ' empty' : ''}">${formatTime(s.bestTime)}</div>
+          <div class="lb-cc-rival${s.beatsRival ? ' beaten' : ''}">${s.beatsRival ? '★ ' : 'RIVAL '}${formatTime(s.rivalTime)}</div>
+        `;
+        card.addEventListener('click', (e) => {
+          e.stopPropagation();
+          audio.init();
+          lbCarFilter = (lbCarFilter === s.carKey) ? 'ALL' : s.carKey;
+          renderLeaderboardUI();
+          card.blur();
+        });
+        dom.lbCarSummary.appendChild(card);
+      }
+    }
+
+    // Car filter chips
+    if (dom.lbCarFilters) {
+      dom.lbCarFilters.innerHTML = '';
+      const filterOpts = [{ key: 'ALL', label: 'ALL CARS' }, ...CAR_ORDER.map((k) => ({ key: k, label: CAR_META[k].short }))];
+      for (const opt of filterOpts) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `lb-chip${lbCarFilter === opt.key ? ' active' : ''}`;
+        chip.textContent = opt.label;
+        chip.setAttribute('aria-pressed', String(lbCarFilter === opt.key));
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          audio.init();
+          lbCarFilter = opt.key;
+          renderLeaderboardUI();
+          chip.blur();
+        });
+        dom.lbCarFilters.appendChild(chip);
+      }
+    }
+
+    if (dom.btnLbSortTime) dom.btnLbSortTime.classList.toggle('active', lbSortBy === 'TIME');
+    if (dom.btnLbSortDrift) dom.btnLbSortDrift.classList.toggle('active', lbSortBy === 'DRIFT');
+    if (dom.btnLbScopeAll) dom.btnLbScopeAll.classList.toggle('active', lbScope === 'ALL');
+    if (dom.btnLbScopePlayer) dom.btnLbScopePlayer.classList.toggle('active', lbScope === 'PLAYER');
+
+    const rows = queryLeaderboard(leaderboardStore, {
+      courseId: lbCourseKey,
+      carFilter: lbCarFilter,
+      sortBy: lbSortBy,
+      scope: lbScope
+    });
+
+    const totalCourseEntries = queryLeaderboard(leaderboardStore, {
+      courseId: selectedCourseKey,
+      carFilter: 'ALL',
+      sortBy: 'TIME',
+      scope: 'ALL'
+    }).length;
+    if (dom.lbTabBadge) dom.lbTabBadge.textContent = String(totalCourseEntries);
+
+    dom.lbTableBody.innerHTML = '';
+    if (rows.length === 0) {
+      if (dom.lbEmptyState) dom.lbEmptyState.classList.remove('hidden');
+      return;
+    }
+    if (dom.lbEmptyState) dom.lbEmptyState.classList.add('hidden');
+
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const isLatest = latestRunId && row.id === latestRunId;
+      if (!row.isBenchmark) tr.classList.add('row-you');
+      if (isLatest) tr.classList.add('row-latest');
+
+      const rankCls = row.rank <= 3 ? ` rank-${row.rank}` : '';
+      const carShort = CAR_META[row.carKey]?.short || row.carKey;
+
+      const tdRank = document.createElement('td');
+      tdRank.className = `rank-cell${rankCls}`;
+      tdRank.textContent = `#${row.rank}`;
+
+      const tdCar = document.createElement('td');
+      const carBadge = document.createElement('span');
+      carBadge.className = `car-badge car-${row.carKey}`;
+      carBadge.textContent = carShort;
+      tdCar.appendChild(carBadge);
+
+      const tdDriver = document.createElement('td');
+      const driverWrap = document.createElement('div');
+      driverWrap.className = 'driver-cell';
+
+      if (row.isBenchmark) {
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = row.driver;
+        driverWrap.appendChild(nameSpan);
+        const roleTag = document.createElement('span');
+        roleTag.className = 'tag-pill tag-rival';
+        roleTag.textContent = 'RIVAL';
+        driverWrap.appendChild(roleTag);
+      } else {
+        if (row.driver && row.driver !== 'YOU') {
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = row.driver;
+          driverWrap.appendChild(nameSpan);
+        }
+        const roleTag = document.createElement('span');
+        roleTag.className = 'tag-pill tag-you';
+        roleTag.textContent = 'YOU';
+        driverWrap.appendChild(roleTag);
+      }
+
+      if (row.isCarPB) {
+        const pbTag = document.createElement('span');
+        pbTag.className = 'tag-pill tag-pb';
+        pbTag.textContent = 'PB';
+        driverWrap.appendChild(pbTag);
+      }
+      if (isLatest) {
+        const newTag = document.createElement('span');
+        newTag.className = 'tag-pill tag-new';
+        newTag.textContent = 'NEW';
+        driverWrap.appendChild(newTag);
+      }
+      tdDriver.appendChild(driverWrap);
+
+      const tdTime = document.createElement('td');
+      tdTime.className = 'num-col';
+      tdTime.textContent = formatTime(row.time);
+
+      const tdDrift = document.createElement('td');
+      tdDrift.className = 'num-col';
+      tdDrift.textContent = row.driftScore.toLocaleString();
+
+      const tdSurf = document.createElement('td');
+      tdSurf.className = row.weather === 'RAIN' ? 'surf-rain' : 'surf-dry';
+      tdSurf.textContent = row.weather;
+
+      tr.append(tdRank, tdCar, tdDriver, tdTime, tdDrift, tdSurf);
+      dom.lbTableBody.appendChild(tr);
+    }
+  }
+
   function refreshSetupUI() {
     const spec = CAR_PRESETS[selectedCarKey];
     if (dom.btnCarZXRR) dom.btnCarZXRR.classList.toggle('active', selectedCarKey === 'ZXRR');
@@ -396,7 +720,7 @@ const {
       dom.btnTrackHud.textContent = `MAP: ${activeCourse.name}`;
     }
 
-if (dom.carSpecSummary) {
+    if (dom.carSpecSummary) {
       dom.carSpecSummary.textContent = spec.summary;
       dom.carSpecSummary.style.color = spec.isF1 ? '#ff6b86' : (spec.isBike ? '#79ff97' : 'var(--amber)');
     }
@@ -421,6 +745,7 @@ if (dom.carSpecSummary) {
   function selectCourse(courseKey, announce = false) {
     if (!COURSE_ORDER.includes(courseKey)) return;
     selectedCourseKey = courseKey;
+    lbCourseKey = courseKey;
     activeCourse = getCourse(courseKey);
     if (gameMode !== MODE_TA) gameMode = MODE_TA;
     dom.resultBanner.classList.remove('visible', 'crash');
@@ -430,15 +755,26 @@ if (dom.carSpecSummary) {
 
   function selectCar(key, announce = false) {
     if (!CAR_PRESETS[key]) return;
+    const changed = selectedCarKey !== key;
     selectedCarKey = key;
     tailTrailL = []; tailTrailR = []; tailTrailC = [];
-    refreshSetupUI();
-    updateHudStaticMode();
+    car.leanAngle = car.prevLean = car.wheelie = car.prevWheelie = 0;
+    car.prevRearL = car.prevRearR = null;
+
+    // Prevent mixing cars mid-run in Time-Attack so per-car leaderboard stays fair
+    if (changed && gameMode === MODE_TA && runStarted && !runFinished && !runCrashed) {
+      dom.resultBanner.classList.remove('visible', 'crash');
+      resetRun();
+    } else {
+      refreshSetupUI();
+      updateHudStaticMode();
+    }
+
     if (announce) {
-      showBannerToast(
-        key === 'F1' ? 'GRAND PRIX V10 SPEC!' : 'CHASSIS SWITCHED',
-        CAR_PRESETS[key].name, 1300
-      );
+      const sub = key === 'F1'
+        ? 'GRAND PRIX V10 SPEC!'
+        : (key === 'ZXRR' ? 'MOTOGP 2-WHEEL SPEC!' : 'CHASSIS SWITCHED');
+      showBannerToast(sub, CAR_PRESETS[key].name, 1300);
     }
   }
 
@@ -457,17 +793,32 @@ if (dom.carSpecSummary) {
 
   function refreshOverlayRecords() {
     const rec = getActiveCourseRecord();
-    if (dom.taCardTag) dom.taCardTag.textContent = `MODE A // ${activeCourse.name} + GHOST`;
+    const spec = CAR_PRESETS[selectedCarKey];
+    if (dom.taCardTag) dom.taCardTag.textContent = `MODE A // ${activeCourse.name} + ${spec.short} GHOST`;
+    if (dom.ovCarBestLbl) dom.ovCarBestLbl.textContent = `${spec.short} BEST`;
     dom.ovBestTime.textContent = formatTime(rec.bestTime);
-    dom.ovBestTaScore.textContent = rec.bestScore.toLocaleString();
+    dom.ovBestTaScore.textContent = (rec.bestScore || 0).toLocaleString();
     dom.ovHighScore.textContent = unlimRecords.highScore.toLocaleString();
     dom.ovMaxSectors.textContent = unlimRecords.maxSectors;
 
     const isTA = gameMode === MODE_TA;
     dom.cardTimeAttack.classList.toggle('selected-ta', isTA);
+    dom.cardTimeAttack.setAttribute('aria-pressed', String(isTA));
     dom.cardUnlimited.classList.toggle('selected-unlim', !isTA);
+    dom.cardUnlimited.setAttribute('aria-pressed', String(!isTA));
     dom.btnStartRun.classList.toggle('cyan-btn', !isTA);
+
+    const totalCourseEntries = queryLeaderboard(leaderboardStore, {
+      courseId: selectedCourseKey,
+      carFilter: 'ALL',
+      sortBy: 'TIME',
+      scope: 'ALL'
+    }).length;
+    if (dom.lbTabBadge) dom.lbTabBadge.textContent = String(totalCourseEntries);
+
     refreshSetupUI();
+    if (activeModalTab === 'LEADERBOARD') renderLeaderboardUI();
+    if (initialized && overlayOpen) renderIdleFrame();
   }
 
   function updateHudStaticMode() {
@@ -481,7 +832,7 @@ if (dom.carSpecSummary) {
 
     dom.lblPrimary.textContent = isTA ? 'RUN TIME' : 'SECTORS';
     dom.valPrimary.className = isTA ? 'stat-val highlight' : 'stat-val cyan';
-    dom.lblSecondary.textContent = isTA ? 'BEST TIME' : 'HIGH SCORE';
+    dom.lblSecondary.textContent = isTA ? `${spec.short} BEST` : 'HIGH SCORE';
     dom.valSecondary.textContent = isTA ? formatTime(rec.bestTime) : unlimRecords.highScore.toLocaleString();
     dom.lblTertiary.textContent = isTA ? 'DRIFT SCORE' : 'SCORE';
 
@@ -490,13 +841,34 @@ if (dom.carSpecSummary) {
     refreshOverlayRecords();
   }
 
+  function launchGame(announceBanner = true) {
+    if (runFinished || runCrashed) {
+      dom.resultBanner.classList.remove('visible', 'crash');
+      resetRun();
+    }
+    hasLaunchedOnce = true;
+    overlayOpen = false;
+    dom.overlay.classList.add('hidden');
+    clearInputKeys();
+    syncBodyState();
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    if (announceBanner && !runStarted) {
+      showBannerToast(
+        gameMode === MODE_TA ? `${activeCourse.name} // TIME-ATTACK` : 'UNLIMITED SUDDEN-DEATH',
+        `${CAR_PRESETS[selectedCarKey].name} // ${isRain ? 'RAIN' : 'DRY'}`, 1700
+      );
+    }
+    ensureLoopRunning();
+  }
+
   function setMode(newMode, launchImmediately = false) {
     gameMode = newMode;
     dom.resultBanner.classList.remove('visible', 'crash');
     resetRun();
     if (launchImmediately) {
-      overlayOpen = false;
-      dom.overlay.classList.add('hidden');
+      launchGame(false);
       showBannerToast(
         gameMode === MODE_TA ? `TIME-ATTACK // ${activeCourse.name}` : 'MODE B // SUDDEN-DEATH',
         'HOLD GAS TO LAUNCH', 1800
@@ -504,41 +876,57 @@ if (dom.carSpecSummary) {
     }
   }
 
-  function openPauseMenu(kicker = 'PAUSED // SELECT CIRCUIT & CHASSIS', title = 'MIDNIGHT TOUGE') {
+  function openPauseMenu(kicker = 'PAUSED // SELECT CIRCUIT & CHASSIS', title = 'MIDNIGHT TOUGE', tab = 'SETUP') {
     overlayOpen = true;
+    clearInputKeys();
+    const spec = CAR_PRESETS[selectedCarKey];
+    audio.update(0.15, 0, 0, false, isRain, spec.audioPitch);
     dom.ovKicker.textContent = kicker;
     dom.ovTitle.textContent = title;
     dom.btnStartRun.textContent = (runFinished || runCrashed || !runStarted)
       ? 'LAUNCH RUN [ENTER]'
       : 'RESUME / LAUNCH [ENTER]';
+    lbCourseKey = selectedCourseKey;
     refreshOverlayRecords();
+    setModalTab(tab);
     dom.overlay.classList.remove('hidden');
+    syncBodyState();
+    renderIdleFrame();
   }
 
   function completeTimeAttackRun(exactTime) {
     runFinished = true;
+    const spec = CAR_PRESETS[selectedCarKey];
+    const result = recordTimeAttackEntry(leaderboardStore, {
+      courseId: selectedCourseKey,
+      carKey: selectedCarKey,
+      time: exactTime,
+      driftScore: scoreState.totalScore,
+      weather: isRain ? 'RAIN' : 'DRY'
+    });
+    saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
+
+    if (result.isNewCarBestTime && currentGhostRec.length > 0) {
+      saveCarGhost(selectedCourseKey, selectedCarKey, currentGhostRec);
+    }
+
+    latestRunId = result.entry ? result.entry.id : null;
+    lbCourseKey = selectedCourseKey;
+    lbCarFilter = 'ALL';
+
     const rec = getActiveCourseRecord();
-    const sk = getCourseStorageKeys(selectedCourseKey);
-    let isNewBest = false;
-
-    if (rec.bestTime === null || exactTime < rec.bestTime) {
-      rec.bestTime = exactTime;
-      rec.ghost = currentGhostRec;
-      saveStorage(sk.bestTime, exactTime);
-      saveStorage(sk.ghost, currentGhostRec);
-      isNewBest = true;
-    }
-    if (scoreState.totalScore > rec.bestScore) {
-      rec.bestScore = scoreState.totalScore;
-      saveStorage(sk.bestScore, rec.bestScore);
-    }
-
     dom.resultBanner.className = 'result-banner visible';
-    dom.resHeadline.textContent = isNewBest
-      ? `NEW ${activeCourse.name} RECORD & GHOST SAVED!`
-      : `${activeCourse.name} FINISH GATE CROSSED!`;
-    dom.resDetails.textContent = `Finish Time: ${formatTime(exactTime)}  |  Best: ${formatTime(rec.bestTime)}  |  Drift Score: ${scoreState.totalScore.toLocaleString()}`;
-    openPauseMenu('RUN COMPLETE // TELEMETRY', isNewBest ? 'NEW RECORD!' : 'FINISH!');
+    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'inline-block';
+
+    if (result.isNewCarBestTime) {
+      dom.resHeadline.textContent = `NEW ${spec.short} RECORD ON ${activeCourse.name} & GHOST SAVED!`;
+    } else {
+      dom.resHeadline.textContent = `${activeCourse.name} FINISH GATE CROSSED // ${spec.short}`;
+    }
+
+    const rankText = result.overallRank ? `Overall #${result.overallRank} (${spec.short} #${result.carRank})` : '';
+    dom.resDetails.textContent = `Time: ${formatTime(exactTime)}  |  ${spec.short} Best: ${formatTime(rec.bestTime)}  |  Drift: ${scoreState.totalScore.toLocaleString()}${rankText ? '  |  ' + rankText : ''}`;
+    openPauseMenu('RUN COMPLETE // TELEMETRY', result.isNewCarBestTime ? 'NEW CAR RECORD!' : 'FINISH!', 'LEADERBOARD');
   }
 
   function triggerUnlimitedCrash() {
@@ -557,14 +945,22 @@ if (dom.carSpecSummary) {
     }
 
     dom.resultBanner.className = 'result-banner crash visible';
+    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'none';
     dom.resHeadline.textContent = isNewHigh ? 'GUARDRAIL IMPACT // NEW HIGH SCORE!' : 'SUDDEN-DEATH // GUARDRAIL CRASH!';
     dom.resDetails.textContent = `Total Score: ${scoreState.totalScore.toLocaleString()}  |  Sectors Cleared: ${cleared}  |  Distance: ${(scoreState.distanceMeters / 1000).toFixed(2)} km`;
-    setTimeout(() => {
-      if (runCrashed) openPauseMenu('SUDDEN DEATH // RUN TERMINATED', 'TOUGE CRASH');
+
+    if (crashMenuTimer) clearTimeout(crashMenuTimer);
+    crashMenuTimer = setTimeout(() => {
+      crashMenuTimer = null;
+      if (runCrashed) openPauseMenu('SUDDEN DEATH // RUN TERMINATED', 'TOUGE CRASH', 'SETUP');
     }, 650);
   }
 
   function resetRun() {
+    if (crashMenuTimer) {
+      clearTimeout(crashMenuTimer);
+      crashMenuTimer = null;
+    }
     runFinished = false; runCrashed = false; runStarted = false;
     tickCount = 0; runTime = 0;
 
@@ -597,7 +993,7 @@ if (dom.carSpecSummary) {
     car.angle = car.prevAngle = spawn.angle;
     car.vx = car.vy = car.angVel = car.steer = 0;
     car.bodyRoll = car.prevBodyRoll = 0;
-    car.leanAngle = car.prevLean = car.wheelie = 0;
+    car.leanAngle = car.prevLean = car.wheelie = car.prevWheelie = 0;
     car.vForward = car.vLat = car.speed = car.slipAngle = 0;
     car.isDrifting = car.braking = car.handbraking = car.inGutter = false;
     car.rotorGlow = 0; car.rpmNorm = 0.18;
@@ -619,6 +1015,7 @@ if (dom.carSpecSummary) {
 
     if (dom.paceNote) dom.paceNote.classList.remove('visible', 'danger');
     updateHudStaticMode();
+    syncBodyState();
   }
 
   // ==========================================================================
@@ -736,9 +1133,9 @@ if (dom.carSpecSummary) {
 
     const spec = CAR_PRESETS[selectedCarKey];
 
-car.prevX = car.x; car.prevY = car.y;
+    car.prevX = car.x; car.prevY = car.y;
     car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll;
-    car.prevLean = car.leanAngle; car.prevS = car.s;
+    car.prevLean = car.leanAngle; car.prevWheelie = car.wheelie; car.prevS = car.s;
     cam.prevX = cam.x; cam.prevY = cam.y; cam.prevZoom = cam.zoom;
     if (overlayOpen || runFinished || runCrashed) {
       stepParticles(dt);
@@ -799,7 +1196,7 @@ const curFx = Math.cos(car.angle), curFy = Math.sin(car.angle);
         // Traction decreases slightly at extreme 60° lean (edge of Bridgestone/Pirelli slick)
         const leanPowerCut = 1.0 - Math.pow(Math.abs(car.leanAngle) / 1.15, 2) * 0.22;
         const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.36;
-        accelF += spec.accel * powerCurve * leanPowerCut;
+        accelF += spec.accel * powerCurve * leanPowerCut * (car.inGutter ? 1.05 : 1.0);
       }
       if (brakeInput > 0) {
         if (vForward > 18) { accelF -= spec.brakePower; car.braking = true; }
@@ -825,6 +1222,7 @@ const curFx = Math.cos(car.angle), curFy = Math.sin(car.angle);
       if (handbrake) latGrip = spec.hbGrip; // Backing-it-in rear tire slip
       else if (throttleInput > 0 && Math.abs(car.leanAngle) > 0.82 && vForward > 280) latGrip *= 0.62; // Power-sliding out of apex!
       if (isRain) latGrip *= 0.74;
+      if (car.inGutter) latGrip *= 1.22;
 
       const maxLatStep = latGrip * dt;
       vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
@@ -995,15 +1393,12 @@ const tops = spec.gears === 8
     car.s = proj.s;
     car.latOffset = proj.latOffset;
 
-    if (activeNodes[0].id === 0 && car.s < scoreState.startS - 92) {
-      const barNode = activeNodes[Math.min(activeNodes.length - 1, 24)];
-      car.x = barNode.x + barNode.nx * proj.latOffset;
-      car.y = barNode.y + barNode.ny * proj.latOffset;
-      const backSpd = -(car.vx * barNode.tx + car.vy * barNode.ty);
-    if (backSpd > 0) {
-        car.vx += barNode.tx * backSpd;
-        car.vy += barNode.ty * backSpd;
-      }
+    const startIdxRef = gameMode === MODE_TA ? activeCourse.startNodeIdx : 28;
+    if (clampStartBarricadePos(car, activeNodes, startIdxRef, spec.halfWid)) {
+      proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
+      car.nearestArrayIdx = proj.arrayIdx;
+      car.s = proj.s;
+      car.latOffset = proj.latOffset;
     }
 
     const courseHasGutters = gameMode === MODE_UNLIM || activeCourse.hasGutters;
@@ -1079,21 +1474,27 @@ const tops = spec.gears === 8
     const driftingNow = (car.speed > 115 && absSlipNow > 0.15) || (handbrake && car.speed > 100 && absSlipNow > 0.09);
     car.isDrifting = driftingNow;
 
-const tireSpan = spec.isBike ? 0 : 8.5;
+    const tireSpan = spec.isBike ? 0 : 8.5;
     const rlx = car.x - nfx * 15 - nrx * tireSpan, rly = car.y - nfy * 15 - nry * tireSpan;
     const rrx = car.x - nfx * 15 + nrx * tireSpan, rry = car.y - nfy * 15 + nry * tireSpan;
 
     if (driftingNow) {
       if (car.prevRearL && tickCount % 2 === 0) {
-        const alpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0)) * (isRain ? 0.55 : 1.0);
-        addSkidSegment(car.prevRearL.x, car.prevRearL.y, rlx, rly, alpha);
-        addSkidSegment(car.prevRearR.x, car.prevRearR.y, rrx, rry, alpha);
+        const dSqL = (rlx - car.prevRearL.x) ** 2 + (rly - car.prevRearL.y) ** 2;
+        if (dSqL < 3600) {
+          const skidAlpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0)) * (isRain ? 0.55 : 1.0);
+          addSkidSegment(car.prevRearL.x, car.prevRearL.y, rlx, rly, skidAlpha);
+          if (!spec.isBike && car.prevRearR) {
+            addSkidSegment(car.prevRearR.x, car.prevRearR.y, rrx, rry, skidAlpha);
+          }
+        }
         car.prevRearL = { x: rlx, y: rly }; car.prevRearR = { x: rrx, y: rry };
       } else if (!car.prevRearL) {
         car.prevRearL = { x: rlx, y: rly }; car.prevRearR = { x: rrx, y: rry };
       }
       if (tickCount % 4 === 0) {
-        for (const [sx, sy] of [[rlx, rly], [rrx, rry]]) {
+        const smokePoints = spec.isBike ? [[rlx, rly]] : [[rlx, rly], [rrx, rry]];
+        for (const [sx, sy] of smokePoints) {
           smokeParticles.push({
             x: sx + (Math.random() - 0.5) * 4, y: sy + (Math.random() - 0.5) * 4,
             vx: -car.vx * 0.08 + (Math.random() - 0.5) * 26, vy: -car.vy * 0.08 + (Math.random() - 0.5) * 26,
@@ -1407,24 +1808,27 @@ const tireSpan = spec.isBike ? 0 : 8.5;
       ctx.restore();
     }
   }
-    function drawMotoGPSprite(lean, braking, rotorGlow) {
+  function drawMotoGPSprite(lean, braking, rotorGlow, wheelie = 0) {
     const latShift = lean * 5.2; // Bike & rider visibly lean sideways into the apex!
+    const wheelieScale = 1 + wheelie * 0.07;
+    ctx.scale(wheelieScale, 1 + wheelie * 0.03);
 
     // Single HID nose projector headlight beam
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const beamGrad = ctx.createLinearGradient(16, 0, 290, 0);
+    const beamLen = 290 + wheelie * 45;
+    const beamGrad = ctx.createLinearGradient(16, 0, beamLen, 0);
     beamGrad.addColorStop(0, 'rgba(220, 255, 230, 0.36)');
     beamGrad.addColorStop(1, 'rgba(220, 255, 230, 0)');
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    ctx.moveTo(18, -2.5); ctx.lineTo(290, -44); ctx.lineTo(290, 44); ctx.lineTo(18, 2.5);
+    ctx.moveTo(18, -2.5); ctx.lineTo(beamLen, -44); ctx.lineTo(beamLen, 44); ctx.lineTo(18, 2.5);
     ctx.closePath(); ctx.fill();
     ctx.restore();
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
-    ctx.beginPath(); ctx.ellipse(-1, latShift * 0.65, 20, 6.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-1 - wheelie * 2.5, latShift * 0.65, 20, 6.2, 0, 0, Math.PI * 2); ctx.fill();
 
     // Front & Rear Bridgestone MotoGP Slick Tires
     ctx.fillStyle = '#0d1016';
@@ -1510,26 +1914,32 @@ const tireSpan = spec.isBike ? 0 : 8.5;
     }
   }
 
-  function drawCarSprite(x, y, angle, roll, braking, isGhost, rotorGlow = 0) {
+  function drawCarSprite(x, y, angle, roll, braking, isGhost, rotorGlow = 0, lean = 0, wheelie = 0) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
 
+    const spec = CAR_PRESETS[selectedCarKey];
     if (isGhost) {
       ctx.fillStyle = 'rgba(0, 240, 255, 0.22)';
       ctx.strokeStyle = 'rgba(0, 240, 255, 0.78)';
       ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.roundRect(-22, -11, 44, 22, 4); ctx.fill(); ctx.stroke();
-      ctx.strokeRect(-8, -8, 17, 16);
+      if (spec.isBike) {
+        ctx.beginPath(); ctx.roundRect(-19, -5.5, 38, 11, 5); ctx.fill(); ctx.stroke();
+      } else if (spec.isF1) {
+        ctx.beginPath(); ctx.roundRect(-25, -12, 50, 24, 5); ctx.fill(); ctx.stroke();
+        ctx.strokeRect(-10, -5, 20, 10);
+      } else {
+        ctx.beginPath(); ctx.roundRect(-22, -11, 44, 22, 4); ctx.fill(); ctx.stroke();
+        ctx.strokeRect(-8, -8, 17, 16);
+      }
       ctx.restore();
       return;
     }
 
-    const spec = CAR_PRESETS[selectedCarKey];
     if (spec.isF1) { drawF1Sprite(braking, rotorGlow); ctx.restore(); return; }
     if (spec.isBike) {
-      const interpLean = car.prevLean + (car.leanAngle - car.prevLean) * 0.5;
-      drawMotoGPSprite(interpLean, braking, rotorGlow);
+      drawMotoGPSprite(lean, braking, rotorGlow, wheelie);
       ctx.restore();
       return;
     }
@@ -1602,6 +2012,8 @@ const tireSpan = spec.isBike ? 0 : 8.5;
     const interpY = car.prevY + (car.y - car.prevY) * alpha;
     const interpAngle = lerpAngle(car.prevAngle, car.angle, alpha);
     const interpRoll = car.prevBodyRoll + (car.bodyRoll - car.prevBodyRoll) * alpha;
+    const interpLean = car.prevLean + (car.leanAngle - car.prevLean) * alpha;
+    const interpWheelie = car.prevWheelie + (car.wheelie - car.prevWheelie) * alpha;
 
     const interpCamX = cam.prevX + (cam.x - cam.prevX) * alpha;
     const interpCamY = cam.prevY + (cam.y - cam.prevY) * alpha;
@@ -1671,40 +2083,61 @@ const tireSpan = spec.isBike ? 0 : 8.5;
         ctx.stroke();
       }
 
-      // Gutters & Apex Kerbs
-      for (let i = iStart; i < iEnd; i++) {
-        const n0 = nodes[i], n1 = nodes[i + 1], absK = Math.abs(n0.kappa);
-        if (absK > 0.0012) {
-          const innerSide = n0.kappa > 0 ? 1 : -1;
-          if (hasGutters && absK > GUTTER_KAPPA_MIN) {
-            ctx.lineWidth = 14; ctx.strokeStyle = '#090d14';
-            ctx.beginPath();
-            ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 11), n0.y + n0.ny * innerSide * (n0.halfWidth - 11));
-            ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 11), n1.y + n1.ny * innerSide * (n1.halfWidth - 11));
-            ctx.stroke();
+      // Gutters & Apex Kerbs (batched by style for minimal Canvas2D draw calls)
+      if (hasGutters) {
+        ctx.lineWidth = 14; ctx.strokeStyle = '#090d14';
+        ctx.beginPath();
+        for (let i = iStart; i < iEnd; i++) {
+          const n0 = nodes[i], n1 = nodes[i + 1];
+          if (Math.abs(n0.kappa) <= GUTTER_KAPPA_MIN) continue;
+          const s = n0.kappa > 0 ? 1 : -1;
+          ctx.moveTo(n0.x + n0.nx * s * (n0.halfWidth - 11), n0.y + n0.ny * s * (n0.halfWidth - 11));
+          ctx.lineTo(n1.x + n1.nx * s * (n1.halfWidth - 11), n1.y + n1.ny * s * (n1.halfWidth - 11));
+        }
+        ctx.stroke();
 
-            ctx.lineWidth = 2; ctx.strokeStyle = (n0.id % 2 === 0) ? 'rgba(0, 240, 255, 0.36)' : 'rgba(130, 155, 185, 0.25)';
-            ctx.beginPath();
-            ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 18), n0.y + n0.ny * innerSide * (n0.halfWidth - 18));
-            ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 18), n1.y + n1.ny * innerSide * (n1.halfWidth - 18));
-            ctx.stroke();
-          }
-
-          ctx.lineWidth = isGPCourse ? 8 : 6;
-          ctx.strokeStyle = (n0.id % 2 === 0) ? '#e03838' : '#e8eef7';
+        ctx.lineWidth = 2;
+        for (let parity = 0; parity < 2; parity++) {
+          ctx.strokeStyle = parity === 0 ? 'rgba(0, 240, 255, 0.36)' : 'rgba(130, 155, 185, 0.25)';
           ctx.beginPath();
-          ctx.moveTo(n0.x + n0.nx * innerSide * (n0.halfWidth - 4), n0.y + n0.ny * innerSide * (n0.halfWidth - 4));
-          ctx.lineTo(n1.x + n1.nx * innerSide * (n1.halfWidth - 4), n1.y + n1.ny * innerSide * (n1.halfWidth - 4));
-          ctx.stroke();
-
-          if (isGPCourse && absK > 0.0018) {
-            const outerSide = -innerSide;
-            ctx.lineWidth = 7; ctx.strokeStyle = (n0.id % 2 === 0) ? '#e8eef7' : '#e03838';
-            ctx.beginPath();
-            ctx.moveTo(n0.x + n0.nx * outerSide * (n0.halfWidth - 3.5), n0.y + n0.ny * outerSide * (n0.halfWidth - 3.5));
-            ctx.lineTo(n1.x + n1.nx * outerSide * (n1.halfWidth - 3.5), n1.y + n1.ny * outerSide * (n1.halfWidth - 3.5));
-            ctx.stroke();
+          for (let i = iStart; i < iEnd; i++) {
+            const n0 = nodes[i], n1 = nodes[i + 1];
+            if (Math.abs(n0.kappa) <= GUTTER_KAPPA_MIN || (n0.id % 2) !== parity) continue;
+            const s = n0.kappa > 0 ? 1 : -1;
+            ctx.moveTo(n0.x + n0.nx * s * (n0.halfWidth - 18), n0.y + n0.ny * s * (n0.halfWidth - 18));
+            ctx.lineTo(n1.x + n1.nx * s * (n1.halfWidth - 18), n1.y + n1.ny * s * (n1.halfWidth - 18));
           }
+          ctx.stroke();
+        }
+      }
+
+      ctx.lineWidth = isGPCourse ? 8 : 6;
+      for (let parity = 0; parity < 2; parity++) {
+        ctx.strokeStyle = parity === 0 ? '#e03838' : '#e8eef7';
+        ctx.beginPath();
+        for (let i = iStart; i < iEnd; i++) {
+          const n0 = nodes[i], n1 = nodes[i + 1];
+          if (Math.abs(n0.kappa) <= 0.0012 || (n0.id % 2) !== parity) continue;
+          const s = n0.kappa > 0 ? 1 : -1;
+          ctx.moveTo(n0.x + n0.nx * s * (n0.halfWidth - 4), n0.y + n0.ny * s * (n0.halfWidth - 4));
+          ctx.lineTo(n1.x + n1.nx * s * (n1.halfWidth - 4), n1.y + n1.ny * s * (n1.halfWidth - 4));
+        }
+        ctx.stroke();
+      }
+
+      if (isGPCourse) {
+        ctx.lineWidth = 7;
+        for (let parity = 0; parity < 2; parity++) {
+          ctx.strokeStyle = parity === 0 ? '#e8eef7' : '#e03838';
+          ctx.beginPath();
+          for (let i = iStart; i < iEnd; i++) {
+            const n0 = nodes[i], n1 = nodes[i + 1];
+            if (Math.abs(n0.kappa) <= 0.0018 || (n0.id % 2) !== parity) continue;
+            const s = n0.kappa > 0 ? -1 : 1;
+            ctx.moveTo(n0.x + n0.nx * s * (n0.halfWidth - 3.5), n0.y + n0.ny * s * (n0.halfWidth - 3.5));
+            ctx.lineTo(n1.x + n1.nx * s * (n1.halfWidth - 3.5), n1.y + n1.ny * s * (n1.halfWidth - 3.5));
+          }
+          ctx.stroke();
         }
       }
 
@@ -1747,27 +2180,58 @@ const tireSpan = spec.isBike ? 0 : 8.5;
         }
       }
 
-      // Trees
+      // Trees (batched outer & inner foliage with camera culling)
+      const treeCullX = (w * 0.5) / interpZoom + 140;
+      const treeCullY = (h * 0.5) / interpZoom + 140;
+      ctx.fillStyle = '#0b161c';
+      ctx.beginPath();
       for (let i = iStart; i <= iEnd; i++) {
         const n = nodes[i];
         if (n.treeL > 0) {
-          const tx = n.x - n.nx * n.treeL, ty = n.y - n.ny * n.treeL, r = 22 * n.treeScale;
-          ctx.fillStyle = '#0b161c'; ctx.beginPath(); ctx.arc(tx, ty, r, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#12242c'; ctx.beginPath(); ctx.arc(tx - 3, ty - 3, r * 0.58, 0, Math.PI * 2); ctx.fill();
+          const tx = n.x - n.nx * n.treeL, ty = n.y - n.ny * n.treeL;
+          if (Math.abs(tx - interpCamX) <= treeCullX && Math.abs(ty - interpCamY) <= treeCullY) {
+            const r = 22 * n.treeScale;
+            ctx.moveTo(tx + r, ty); ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          }
         }
         if (n.treeR > 0) {
-          const tx = n.x + n.nx * n.treeR, ty = n.y + n.ny * n.treeR, r = 22 * n.treeScale;
-          ctx.fillStyle = '#0b161c'; ctx.beginPath(); ctx.arc(tx, ty, r, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#12242c'; ctx.beginPath(); ctx.arc(tx - 3, ty - 3, r * 0.58, 0, Math.PI * 2); ctx.fill();
+          const tx = n.x + n.nx * n.treeR, ty = n.y + n.ny * n.treeR;
+          if (Math.abs(tx - interpCamX) <= treeCullX && Math.abs(ty - interpCamY) <= treeCullY) {
+            const r = 22 * n.treeScale;
+            ctx.moveTo(tx + r, ty); ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          }
         }
       }
+      ctx.fill();
+
+      ctx.fillStyle = '#12242c';
+      ctx.beginPath();
+      for (let i = iStart; i <= iEnd; i++) {
+        const n = nodes[i];
+        if (n.treeL > 0) {
+          const tx = n.x - n.nx * n.treeL - 3, ty = n.y - n.ny * n.treeL - 3;
+          if (Math.abs(tx - interpCamX) <= treeCullX && Math.abs(ty - interpCamY) <= treeCullY) {
+            const r = 22 * n.treeScale * 0.58;
+            ctx.moveTo(tx + r, ty); ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          }
+        }
+        if (n.treeR > 0) {
+          const tx = n.x + n.nx * n.treeR - 3, ty = n.y + n.ny * n.treeR - 3;
+          if (Math.abs(tx - interpCamX) <= treeCullX && Math.abs(ty - interpCamY) <= treeCullY) {
+            const r = 22 * n.treeScale * 0.58;
+            ctx.moveTo(tx + r, ty); ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          }
+        }
+      }
+      ctx.fill();
     }
 
     // Ghost Car
     const activeRec = getActiveCourseRecord();
     if (gameMode === MODE_TA && activeRec.ghost && activeRec.ghost.length > 0) {
       const gArr = activeRec.ghost;
-      const gFloat = (tickCount + alpha) / GHOST_STRIDE;
+      const gAlpha = (overlayOpen || runFinished || !runStarted) ? 0 : alpha;
+      const gFloat = (tickCount + gAlpha) / GHOST_STRIDE;
       const gIdx = Math.min(gArr.length - 1, Math.floor(gFloat));
       const gNext = Math.min(gArr.length - 1, gIdx + 1);
       const gSub = gFloat - Math.floor(gFloat);
@@ -1812,7 +2276,7 @@ const tireSpan = spec.isBike ? 0 : 8.5;
     ctx.restore();
 
     // Player Car
-    drawCarSprite(interpX, interpY, interpAngle, interpRoll, car.braking, false, car.rotorGlow);
+    drawCarSprite(interpX, interpY, interpAngle, interpRoll, car.braking, false, car.rotorGlow, interpLean, interpWheelie);
 
     // Overhead Gantries
     for (const g of overheadGantries) drawOverheadGantry(g.node, g.isFinish);
@@ -1825,14 +2289,17 @@ const tireSpan = spec.isBike ? 0 : 8.5;
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035); ctx.stroke();
     }
 
-    // Streetlamps
+    // Streetlamps (culled to visible viewport)
+    const lampCullX = (w * 0.5) / interpZoom + 240;
+    const lampCullY = (h * 0.5) / interpZoom + 240;
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     for (let i = iStart; i <= iEnd; i++) {
       const n = nodes[i];
       if (!n.hasLamp) continue;
       const side = n.kappa >= 0 ? -1 : 1;
-      const poleX = n.x + n.nx * side * (n.halfWidth + 10), poleY = n.y + n.ny * side * (n.halfWidth + 10);
       const poolX = n.x + n.nx * side * (n.halfWidth * 0.25), poolY = n.y + n.ny * side * (n.halfWidth * 0.25);
+      if (Math.abs(poolX - interpCamX) > lampCullX || Math.abs(poolY - interpCamY) > lampCullY) continue;
+      const poleX = n.x + n.nx * side * (n.halfWidth + 10), poleY = n.y + n.ny * side * (n.halfWidth + 10);
       const radius = isRain ? 205 : 175;
       const grad = ctx.createRadialGradient(poolX, poolY, 8, poolX, poolY, radius);
       grad.addColorStop(0, isGPCourse ? 'rgba(210, 235, 255, 0.22)' : (isRain ? 'rgba(255, 180, 80, 0.30)' : 'rgba(255, 166, 52, 0.24)'));
@@ -1897,7 +2364,8 @@ const tireSpan = spec.isBike ? 0 : 8.5;
         miniCtx.beginPath(); miniCtx.arc(gf[0] * scale + offX, gf[1] * scale + offY, 3.2, 0, Math.PI * 2); miniCtx.fill();
       }
 
-      miniCtx.fillStyle = selectedCarKey === 'F1' ? '#ff2e55' : '#ff9e2c';
+      const dotColor = selectedCarKey === 'F1' ? '#ff2e55' : (selectedCarKey === 'ZXRR' ? '#39e75f' : '#ff9e2c');
+      miniCtx.fillStyle = dotColor;
       miniCtx.beginPath(); miniCtx.arc(car.x * scale + offX, car.y * scale + offY, 4, 0, Math.PI * 2); miniCtx.fill();
     } else {
       const radarScale = 0.021;
@@ -1916,7 +2384,8 @@ const tireSpan = spec.isBike ? 0 : 8.5;
         miniCtx.lineTo((n1.x - car.x) * radarScale, (n1.y - car.y) * radarScale);
         miniCtx.stroke();
       }
-      miniCtx.fillStyle = selectedCarKey === 'F1' ? '#ff2e55' : '#00f0ff';
+      const unlimDotColor = selectedCarKey === 'F1' ? '#ff2e55' : (selectedCarKey === 'ZXRR' ? '#39e75f' : '#00f0ff');
+      miniCtx.fillStyle = unlimDotColor;
       miniCtx.beginPath(); miniCtx.arc(0, 0, 4, 0, Math.PI * 2); miniCtx.fill();
       miniCtx.restore();
     }
@@ -1928,10 +2397,18 @@ const tireSpan = spec.isBike ? 0 : 8.5;
       dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
       const rec = getActiveCourseRecord();
       if (rec.ghost && rec.ghost.length > 0 && runStarted) {
-        const gf = rec.ghost[Math.min(rec.ghost.length - 1, Math.floor(tickCount / GHOST_STRIDE))];
-        if (gf.length >= 5) {
+        const rawDelta = computeGhostDelta({
+          ghost: rec.ghost,
+          ghostBestTime: rec.bestTime,
+          tickCount,
+          runTime,
+          carS: car.s,
+          carSpeed: car.speed,
+          finishS: activeCourse.finishS,
+          ghostStride: GHOST_STRIDE
+        });
+        if (rawDelta !== null) {
           dom.deltaRow.style.display = 'flex';
-          const rawDelta = (gf[4] - car.s) / Math.max(260, car.speed);
           scoreState.smoothedDelta += (rawDelta - scoreState.smoothedDelta) * 0.14;
           const d = scoreState.smoothedDelta;
           dom.valDelta.textContent = `${d <= 0 ? '-' : '+'}${Math.abs(d).toFixed(2)}s`;
@@ -1980,15 +2457,36 @@ const tireSpan = spec.isBike ? 0 : 8.5;
     if (isDown) audio.init();
     const code = e.code;
 
-    if (code === 'KeyW' || code === 'ArrowUp') keys.up = isDown;
-    if (code === 'KeyS' || code === 'ArrowDown') keys.down = isDown;
-    if (code === 'KeyA' || code === 'ArrowLeft') keys.left = isDown;
-    if (code === 'KeyD' || code === 'ArrowRight') keys.right = isDown;
-    if (code === 'Space') { keys.handbrake = isDown; e.preventDefault(); }
+    if (code === 'KeyW' || code === 'ArrowUp') {
+      keys.up = isDown;
+      if (!overlayOpen && code === 'ArrowUp') e.preventDefault();
+    }
+    if (code === 'KeyS' || code === 'ArrowDown') {
+      keys.down = isDown;
+      if (!overlayOpen && code === 'ArrowDown') e.preventDefault();
+    }
+    if (code === 'KeyA' || code === 'ArrowLeft') {
+      keys.left = isDown;
+      if (!overlayOpen && code === 'ArrowLeft') e.preventDefault();
+    }
+    if (code === 'KeyD' || code === 'ArrowRight') {
+      keys.right = isDown;
+      if (!overlayOpen && code === 'ArrowRight') e.preventDefault();
+    }
+    if (code === 'Space') {
+      if (!overlayOpen) {
+        keys.handbrake = isDown;
+        e.preventDefault();
+      } else if (isDown && !e.repeat && document.activeElement === document.body) {
+        e.preventDefault();
+        launchGame(true);
+        return;
+      }
+    }
 
-    if (!isDown) return;
+    if (!isDown || e.repeat) return;
 
-    if (overlayOpen) {
+    if (overlayOpen && activeModalTab === 'SETUP') {
       if (code === 'Digit1') selectCar('AE86');
       else if (code === 'Digit2') selectCar('RX7');
       else if (code === 'Digit3') selectCar('GTR');
@@ -1998,29 +2496,40 @@ const tireSpan = spec.isBike ? 0 : 8.5;
 
     if (code === 'KeyT') {
       setWeather(!isRain, !overlayOpen);
+    } else if (code === 'KeyL') {
+      if (overlayOpen && activeModalTab === 'LEADERBOARD') {
+        setModalTab('SETUP');
+      } else {
+        openPauseMenu('TIME-ATTACK // STANDINGS', 'LEADERBOARD', 'LEADERBOARD');
+      }
     } else if (code === 'KeyR') {
       dom.resultBanner.classList.remove('visible', 'crash');
-      overlayOpen = false;
-      dom.overlay.classList.add('hidden');
       resetRun();
+      launchGame(false);
       showBannerToast('QUICK RESTART', 'HOLD GAS TO LAUNCH', 1400);
     } else if (code === 'KeyM') {
       setMode(gameMode === MODE_TA ? MODE_UNLIM : MODE_TA, !overlayOpen);
     } else if (code === 'Escape' || code === 'KeyP') {
       if (overlayOpen && !runFinished && !runCrashed) {
-        overlayOpen = false;
-        dom.overlay.classList.add('hidden');
+        launchGame(false);
       } else {
         openPauseMenu();
       }
     } else if (code === 'Enter' && overlayOpen) {
-      e.preventDefault();
-      dom.btnStartRun.click();
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      if (activeTag !== 'BUTTON') {
+        e.preventDefault();
+        launchGame(true);
+      }
     }
   }
 
   window.addEventListener('keydown', (e) => bindKey(e, true));
   window.addEventListener('keyup', (e) => bindKey(e, false));
+  window.addEventListener('blur', clearInputKeys);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearInputKeys();
+  });
 
   function bindBtn(el, handler) {
     if (!el) return;
@@ -2031,6 +2540,33 @@ const tireSpan = spec.isBike ? 0 : 8.5;
       el.blur();
     });
   }
+
+  bindBtn(dom.tabSetup, () => setModalTab('SETUP'));
+  bindBtn(dom.tabLeaderboard, () => setModalTab('LEADERBOARD'));
+  bindBtn(dom.btnResultBoard, () => setModalTab('LEADERBOARD'));
+  bindBtn(dom.btnLeaderboardHud, () => openPauseMenu('TIME-ATTACK // STANDINGS', 'LEADERBOARD', 'LEADERBOARD'));
+
+  bindBtn(dom.btnLbSortTime, () => { lbSortBy = 'TIME'; renderLeaderboardUI(); });
+  bindBtn(dom.btnLbSortDrift, () => { lbSortBy = 'DRIFT'; renderLeaderboardUI(); });
+  bindBtn(dom.btnLbScopeAll, () => { lbScope = 'ALL'; renderLeaderboardUI(); });
+  bindBtn(dom.btnLbScopePlayer, () => { lbScope = 'PLAYER'; renderLeaderboardUI(); });
+  bindBtn(dom.btnLbClear, () => {
+    if (!clearArmed) {
+      clearArmed = true;
+      dom.btnLbClear.classList.add('armed');
+      dom.btnLbClear.textContent = 'CONFIRM CLEAR?';
+      if (clearArmTimer) clearTimeout(clearArmTimer);
+      clearArmTimer = setTimeout(resetClearArm, 3000);
+      return;
+    }
+    clearCoursePlayerEntries(leaderboardStore, lbCourseKey);
+    clearCourseCarGhosts(lbCourseKey);
+    saveStorage(LEADERBOARD_STORAGE_KEY, leaderboardStore);
+    latestRunId = null;
+    resetClearArm();
+    updateHudStaticMode();
+    renderLeaderboardUI();
+  });
 
   bindBtn(dom.cardTimeAttack, () => { if (gameMode !== MODE_TA) setMode(MODE_TA, false); });
   bindBtn(dom.cardUnlimited, () => { if (gameMode !== MODE_UNLIM) setMode(MODE_UNLIM, false); });
@@ -2059,20 +2595,7 @@ const tireSpan = spec.isBike ? 0 : 8.5;
   });
   bindBtn(dom.btnWeatherHud, () => setWeather(!isRain, true));
 
-  bindBtn(dom.btnStartRun, () => {
-    if (runFinished || runCrashed) {
-      dom.resultBanner.classList.remove('visible', 'crash');
-      resetRun();
-    }
-    overlayOpen = false;
-    dom.overlay.classList.add('hidden');
-    if (!runStarted) {
-      showBannerToast(
-        gameMode === MODE_TA ? `${activeCourse.name} // TIME-ATTACK` : 'UNLIMITED SUDDEN-DEATH',
-        `${CAR_PRESETS[selectedCarKey].name} // ${isRain ? 'RAIN' : 'DRY'}`, 1700
-      );
-    }
-  });
+  bindBtn(dom.btnStartRun, () => launchGame(true));
 
   bindBtn(dom.btnMute, () => {
     const muted = audio.toggleMute();
@@ -2080,18 +2603,35 @@ const tireSpan = spec.isBike ? 0 : 8.5;
   });
   bindBtn(dom.btnMenu, () => openPauseMenu());
 
-  resetRun();
-  refreshOverlayRecords();
-
-// Kill any previously running game loop before starting a new one
+  // Kill any previously running game loop before starting a new one
   if (window.__tougeRafId) {
     cancelAnimationFrame(window.__tougeRafId);
+    window.__tougeRafId = null;
   }
 
   let lastFrameTime = performance.now();
   let accumulator = 0;
 
+  function renderIdleFrame() {
+    if (!activeNodes || activeNodes.length < 2) return;
+    renderWorld(0);
+    renderMinimap();
+    updateHudTelemetry();
+  }
+
+  function ensureLoopRunning() {
+    if (window.__tougeRafId) return;
+    lastFrameTime = performance.now();
+    accumulator = 0;
+    window.__tougeRafId = requestAnimationFrame(frame);
+  }
+
   function frame(now) {
+    if (overlayOpen) {
+      window.__tougeRafId = null;
+      return;
+    }
+
     const elapsed = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
     accumulator += elapsed;
@@ -2108,8 +2648,21 @@ const tireSpan = spec.isBike ? 0 : 8.5;
     renderMinimap();
     updateHudTelemetry();
 
-    window.__tougeRafId = requestAnimationFrame(frame);
+    if (!overlayOpen) {
+      window.__tougeRafId = requestAnimationFrame(frame);
+    } else {
+      window.__tougeRafId = null;
+    }
   }
 
-  window.__tougeRafId = requestAnimationFrame(frame);
-})();
+  initialized = true;
+  resetRun();
+  refreshOverlayRecords();
+
+  // Support ?autostart=1 for immediate launch into gameplay
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get('autostart') === '1') {
+    launchGame(false);
+  } else {
+    renderIdleFrame();
+  }
