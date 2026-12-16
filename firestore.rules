@@ -104,8 +104,12 @@ service cloud.firestore {
     }
 
     match /leaderboardEntries/{entryId} {
-      // Public non-PII online Time-Attack standings (explicitly scoped via resource.data.isPublic)
-      allow get: if isValidId(entryId) && existing().isPublic == true;
+      // Public non-PII online Time-Attack standings; also allow a signed-in user to check
+      // whether their own {uid}_{course}_{car} doc exists before creating it (resource == null)
+      allow get: if isValidId(entryId) && (
+        (resource == null && isSignedIn() && entryId.matches('^' + request.auth.uid + '_[A-Z]+_[A-Z0-9]+$')) ||
+        (resource != null && existing().isPublic == true)
+      );
       allow list: if existing().isPublic == true;
 
       // Verified signed-in player creates their single per-course, per-car record
