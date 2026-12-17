@@ -406,6 +406,12 @@ test('Top 5 per course/car classRank and isTopFiveInClass gate replays accuratel
   assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', 20.2, 'u_new'), false);
   assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', 19.9, 'u5'), true);
   assert.equal(isTopFiveInClass(entries, 'AKINA', 'QUATTRO', 25.0, 'u_new'), true);
+  // Existing Top-5 owner finishing a slower run still qualifies for missing-replay backfill via effectiveBestTime
+  const slowerBackfillBest = Math.min(22.4, 18.1);
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', slowerBackfillBest, 'u1'), true);
+  // Existing 6th-place owner finishing a slower run does not qualify
+  const sixthBackfillBest = Math.min(22.4, 20.5);
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', sixthBackfillBest, 'u6'), false);
 });
 
 test('runReplay native-list codec encodes, downsamples, decodes, preserves keysMask, and validates', () => {

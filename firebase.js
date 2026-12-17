@@ -430,10 +430,13 @@ export async function uploadLeaderboardRunReplay({
   driverName,
   time,
   weather,
-  replayFrames
+  replayFrames,
+  frames,
+  onlyIfMissing = false
 }) {
   if (!user || !user.uid || user.emailVerified !== true) return { uploaded: false, reason: 'unauthenticated' };
-  const encoded = encodeRunReplayFrames(replayFrames, 2400);
+  const sourceFrames = Array.isArray(replayFrames) ? replayFrames : frames;
+  const encoded = encodeRunReplayFrames(sourceFrames, 2400);
   if (!encoded) return { uploaded: false, reason: 'no_frames' };
 
   const cleanTime = Math.round(Number(time) * 1000) / 1000;
@@ -466,6 +469,10 @@ export async function uploadLeaderboardRunReplay({
     handleFirestoreError(error, OperationType.GET, docPath);
   }
 
+  if (exists && onlyIfMissing) {
+    return { uploaded: false, reason: 'already_exists', replayId };
+  }
+
   if (exists) {
     try {
       await updateDoc(docRef, {
@@ -476,7 +483,12 @@ export async function uploadLeaderboardRunReplay({
         frames: encoded.frames,
         updatedAt: serverTimestamp()
       });
-      return { uploaded: true, replayId };
+      return {
+        uploaded: true,
+        replayId,
+        frameCount: encoded.frameCount,
+        frames: decodeRunReplayFrames(encoded.frames)
+      };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, docPath);
     }
@@ -486,7 +498,12 @@ export async function uploadLeaderboardRunReplay({
         ...payload,
         updatedAt: serverTimestamp()
       });
-      return { uploaded: true, replayId };
+      return {
+        uploaded: true,
+        replayId,
+        frameCount: encoded.frameCount,
+        frames: decodeRunReplayFrames(encoded.frames)
+      };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, docPath);
     }

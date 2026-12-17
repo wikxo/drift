@@ -16,6 +16,7 @@ import {
   GFX_QUALITY_STORAGE_KEY,
   CAR_META,
   formatTime,
+  buildEntryDocId,
   sanitizeDriverName,
   sanitizeGhost,
   sanitizeLocalPbStore,
@@ -338,6 +339,7 @@ function getCarGhostStorageKey(courseId, carKey) {
   const wrGhostCache = {};
   const wrGhostInFlight = {};
   const lbReplayCache = {};
+  const replayUploadInFlight = {};
   let lastUnlimPhaseId = 'DUSK';
   let replayRec = [];
   let replayData = null;
@@ -1035,7 +1037,7 @@ function getCarGhostStorageKey(courseId, carKey) {
         const repBtn = document.createElement('button');
         repBtn.type = 'button';
         repBtn.className = 'lb-replay-btn';
-        if (lbReplayCache[row.id] === null) {
+        if (lbReplayCache[row.id] === null && !replayUploadInFlight[row.id]) {
           repBtn.textContent = 'No Replay';
           repBtn.disabled = true;
           repBtn.title = 'Run predates leaderboard replay archiving';
@@ -1065,6 +1067,23 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   async function openLeaderboardReplay(row, btnEl) {
     if (!row || !row.id) return;
+
+    if (replayUploadInFlight[row.id]) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.classList.add('loading');
+        btnEl.textContent = 'Loading...';
+      }
+      try {
+        await replayUploadInFlight[row.id];
+      } catch {}
+      if (btnEl) {
+        btnEl.classList.remove('loading');
+        btnEl.textContent = 'Watch';
+        btnEl.disabled = false;
+      }
+    }
+
     if (lbReplayCache[row.id] === null) {
       if (btnEl) {
         btnEl.textContent = 'No Replay';
@@ -1421,6 +1440,16 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.resHeadline.textContent = `Submitting ${spec.short} time to leaderboard...`;
     renderAuthBar();
 
+    const expectedEntryId = buildEntryDocId(currentUser.uid, runPayload.courseId, runPayload.carKey);
+    let resolveUploadGate = null;
+    const hasReplayFrames = Array.isArray(replayFramesSnapshot) && replayFramesSnapshot.length >= 2;
+    if (hasReplayFrames) {
+      if (lbReplayCache[expectedEntryId] === null) delete lbReplayCache[expectedEntryId];
+      replayUploadInFlight[expectedEntryId] = new Promise((resolve) => {
+        resolveUploadGate = resolve;
+      });
+    }
+
     try {
       const res = await submitOnlineLeaderboardRun({
         user: currentUser,
@@ -1459,30 +1488,48 @@ function getCarGhostStorageKey(courseId, carKey) {
         }
       }
 
-      // Archive Top-5 class replay with keystroke mask when posting/improving a qualifying PB
+      // Archive Top-5 class replay with keystroke mask when setting/improving a PB,
+      // or backfill an existing Top-5 entry that does not have an archived replay yet.
+      const effectiveBestTime = Number.isFinite(res.bestTime)
+        ? Math.min(runPayload.time, res.bestTime)
+        : runPayload.time;
       if (
-        replayFramesSnapshot &&
-        replayFramesSnapshot.length >= 2 &&
-        (res.improvedTime || res.saved) &&
+        hasReplayFrames &&
         isTopFiveInClass(
           getCourseEntries(runPayload.courseId),
           runPayload.courseId,
           runPayload.carKey,
-          runPayload.time,
+          effectiveBestTime,
           currentUser.uid
         )
       ) {
         try {
-          await uploadLeaderboardRunReplay({
+          const upRes = await uploadLeaderboardRunReplay({
             user: currentUser,
             courseId: runPayload.courseId,
             carKey: runPayload.carKey,
             driverName: driverCallsign,
             time: runPayload.time,
             weather: runPayload.weather,
-            frames: replayFramesSnapshot
+            replayFrames: replayFramesSnapshot,
+            onlyIfMissing: !res.improvedTime
           });
-          delete lbReplayCache[res.entryId];
+          if (upRes && upRes.uploaded) {
+            lbReplayCache[res.entryId] = {
+              id: res.entryId,
+              ownerId: currentUser.uid,
+              courseId: runPayload.courseId,
+              carKey: runPayload.carKey,
+              driverName: sanitizeDriverName(driverCallsign, 'DRIVER'),
+              time: Math.round(Number(runPayload.time) * 1000) / 1000,
+              weather: runPayload.weather === 'RAIN' ? 'RAIN' : 'DRY',
+              frames: Array.isArray(upRes.frames) && upRes.frames.length >= 2 ? upRes.frames : replayFramesSnapshot
+            };
+          } else if (upRes && upRes.reason === 'already_exists') {
+            delete lbReplayCache[res.entryId];
+          } else {
+            console.warn('Top-5 replay archive skipped:', upRes?.reason);
+          }
         } catch (repErr) {
           console.warn('Skipped Top-5 replay archive:', repErr);
         }
@@ -1502,6 +1549,11 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.resHeadline.textContent = `${course.name} Finished — Saved Locally (Sync Error)`;
       dom.resDetails.textContent = `Time ${formatTime(runPayload.time)} · Local ${spec.short} Best ${formatTime(runPayload.localBestTime)} · Could not upload online.`;
       console.error('Failed to submit online Time-Attack run:', err);
+    } finally {
+      if (resolveUploadGate) {
+        delete replayUploadInFlight[expectedEntryId];
+        resolveUploadGate();
+      }
     }
   }
 
