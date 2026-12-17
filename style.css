@@ -82,6 +82,38 @@ body[data-state="replay"] #hud {
   pointer-events: none;
 }
 
+/* Keystroke HUD is strictly replay-only */
+body:not([data-state="replay"]) #replayKeyHud {
+  display: none !important;
+}
+
+/* Low-spec performance mode: drop expensive compositing shadows & blurs */
+body[data-gfx="low"] .telemetry-card,
+body[data-gfx="low"] .drift-panel,
+body[data-gfx="low"] .minimap-box,
+body[data-gfx="low"] .controls-bar,
+body[data-gfx="low"] .speedo-card,
+body[data-gfx="low"] .modal-box,
+body[data-gfx="low"] .replay-bar,
+body[data-gfx="low"] .replay-key-hud,
+body[data-gfx="low"] #overlay,
+body[data-gfx="low"] #paceNote,
+body[data-gfx="low"] .start-hint {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+body[data-gfx="low"] .telemetry-card,
+body[data-gfx="low"] .drift-panel,
+body[data-gfx="low"] .minimap-box,
+body[data-gfx="low"] .controls-bar,
+body[data-gfx="low"] .speedo-card,
+body[data-gfx="low"] .replay-bar,
+body[data-gfx="low"] .replay-key-hud {
+  background: var(--surface);
+}
+
 /* ==========================================================================
    IN-GAME HUD (CLEAN MOTORSPORT TIMING LAYOUT)
    ========================================================================== */
@@ -504,6 +536,12 @@ body[data-state="replay"] #hud {
   color: #6ee7b7;
 }
 
+.hud-btn.gfx-low {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: #fde68a;
+}
+
 .hud-btn-pause {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
@@ -919,7 +957,7 @@ body[data-state="replay"] #hud {
 
 .setup-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -1468,6 +1506,52 @@ body[data-state="replay"] #hud {
 .surf-rain { color: var(--cyan); font-weight: 600; font-size: 12px; }
 .surf-dry { color: var(--text-secondary); font-size: 12px; }
 
+.lb-table th.replay-col,
+.lb-table td.replay-col {
+  text-align: right;
+  width: 92px;
+  white-space: nowrap;
+}
+
+.lb-replay-btn {
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-sm);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.lb-replay-btn:hover:not(:disabled) {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--ink-on-amber);
+}
+
+.lb-replay-btn:disabled {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.lb-replay-btn.loading {
+  cursor: wait;
+  color: var(--cyan);
+  border-color: var(--cyan-border);
+  background: var(--cyan-soft);
+}
+
+.lb-replay-dash {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .lb-empty {
   padding: 28px 16px;
   text-align: center;
@@ -1682,6 +1766,118 @@ body[data-state="replay"] #hud {
   background: var(--amber-soft);
   border-color: var(--amber);
   color: #fde68a;
+}
+
+/* ==========================================================================
+   REPLAY-ONLY KEYSTROKE HUD (WASD + SPACE)
+   ========================================================================== */
+.replay-key-hud {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  width: 176px;
+  background: rgba(19, 26, 38, 0.94);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px 11px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58);
+  z-index: 34;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rk-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rk-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: var(--text-muted);
+}
+
+.rk-telemetry {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.rk-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rk-row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+
+.rk-key {
+  width: 44px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.06s ease, border-color 0.06s ease, color 0.06s ease, transform 0.06s ease;
+}
+
+.rk-space {
+  width: 142px;
+  height: 30px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+
+.rk-key.active {
+  background: var(--amber);
+  border-color: #fde68a;
+  color: var(--ink-on-amber);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transform: translateY(1px);
+}
+
+.rk-key.rk-brake.active {
+  background: var(--crimson);
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+
+.rk-key.rk-space.active {
+  background: var(--cyan);
+  border-color: #bae6fd;
+  color: var(--ink-on-amber);
+}
+
+/* Prevent keystroke HUD from touching centered 720px replay bar on medium screens */
+@media (max-width: 1140px) {
+  .replay-key-hud {
+    bottom: 152px;
+    left: 20px;
+  }
+}
+
+@media (max-width: 960px) {
+  .setup-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 /* ==========================================================================

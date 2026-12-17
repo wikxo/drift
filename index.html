@@ -84,6 +84,7 @@
         <button type="button" class="hud-btn" id="btnWeatherHud">Dry</button>
         <span class="hud-divider" aria-hidden="true"></span>
         <button type="button" class="hud-btn" id="btnLeaderboardHud">Board</button>
+        <button type="button" class="hud-btn" id="btnGfxHud">GFX: High</button>
         <button type="button" class="hud-btn" id="btnMute">SFX On</button>
         <button type="button" class="hud-btn hud-btn-pause" id="btnMenu">Pause</button>
       </div>
@@ -273,6 +274,20 @@
               </button>
             </div>
           </div>
+
+          <div class="setup-group small-group" id="gfxGroup">
+            <div class="setup-label"><span>Graphics</span><span class="label-hint" id="gfxLabelHint">Auto-Opt</span></div>
+            <div class="two-grid">
+              <button type="button" class="setup-pill active" id="btnGfxHigh" aria-pressed="true">
+                <strong>High</strong>
+                <span>Full FX</span>
+              </button>
+              <button type="button" class="setup-pill" id="btnGfxLow" aria-pressed="false">
+                <strong>Low</strong>
+                <span>Fast FPS</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -328,6 +343,7 @@
                 <th class="num-col">Time</th>
                 <th class="num-col">Drift</th>
                 <th>Surface</th>
+                <th class="replay-col">Replay</th>
               </tr>
             </thead>
             <tbody id="lbTableBody"></tbody>
@@ -379,6 +395,27 @@
       <div class="replay-controls-right">
         <button type="button" class="replay-btn" id="btnReplayCam">Cam: TV Zoom</button>
         <button type="button" class="replay-btn replay-btn-close" id="btnReplayClose">Close [Esc]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REPLAY-ONLY KEYSTROKE HUD (WASD + SPACE) -->
+  <div id="replayKeyHud" class="replay-key-hud hidden" role="region" aria-label="Replay Keystrokes" data-testid="replay-key-hud">
+    <div class="rk-head">
+      <span class="rk-label">INPUTS</span>
+      <span class="rk-telemetry" id="replayKeyTelemetry">G1 &middot; 0 KM/H</span>
+    </div>
+    <div class="rk-grid" aria-hidden="true">
+      <div class="rk-row rk-row-top">
+        <span class="rk-key" id="rkW">W</span>
+      </div>
+      <div class="rk-row rk-row-mid">
+        <span class="rk-key" id="rkA">A</span>
+        <span class="rk-key rk-brake" id="rkS">S</span>
+        <span class="rk-key" id="rkD">D</span>
+      </div>
+      <div class="rk-row rk-row-bot">
+        <span class="rk-key rk-space" id="rkSpace">SPACE</span>
       </div>
     </div>
   </div>

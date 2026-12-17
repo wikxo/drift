@@ -39,12 +39,16 @@ import {
   mergePersonalBest,
   encodeCompactGhost,
   decodeCompactGhost,
-  validateCourseGhostPayload
+  validateCourseGhostPayload,
+  encodeRunReplayFrames,
+  decodeRunReplayFrames,
+  validateRunReplayPayload
 } from './leaderboard.js';
 
 export const ADMIN_EMAIL = 'ekulhuang@gmail.com';
 export const LEADERBOARD_COLLECTION = 'leaderboardEntries';
 export const COURSE_GHOSTS_COLLECTION = 'courseGhosts';
+export const RUN_REPLAYS_COLLECTION = 'runReplays';
 
 export const OperationType = Object.freeze({
   CREATE: 'create',
@@ -267,6 +271,13 @@ export async function deleteUserCourseEntries(user, courseId, carKeys = VALID_CA
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, docPath);
     }
+    const replayRef = doc(db, RUN_REPLAYS_COLLECTION, entryId);
+    try {
+      const rSnap = await getDoc(replayRef);
+      if (rSnap.exists()) {
+        await deleteDoc(replayRef);
+      }
+    } catch {}
   }
   return deleted;
 }
@@ -383,6 +394,106 @@ export async function uploadCourseWorldRecordGhost({
   return { uploaded: false, reason: 'unknown' };
 }
 
+export async function fetchLeaderboardRunReplay(entryId) {
+  if (typeof entryId !== 'string' || entryId.length < 3 || entryId.length > 128) return null;
+  const docPath = `${RUN_REPLAYS_COLLECTION}/${entryId}`;
+  const docRef = doc(db, RUN_REPLAYS_COLLECTION, entryId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (!data || data.isPublic !== true) return null;
+    const frames = decodeRunReplayFrames(data.frames);
+    if (!frames || frames.length < 2) return null;
+    const time = Number(data.time);
+    if (!Number.isFinite(time) || time <= 0.5) return null;
+    return {
+      id: snap.id,
+      ownerId: typeof data.ownerId === 'string' ? data.ownerId : null,
+      courseId: data.courseId,
+      carKey: data.carKey,
+      driverName: sanitizeDriverName(data.driverName, 'DRIVER'),
+      time: Math.round(time * 1000) / 1000,
+      weather: data.weather === 'RAIN' ? 'RAIN' : 'DRY',
+      frames
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+    return null;
+  }
+}
+
+export async function uploadLeaderboardRunReplay({
+  user,
+  courseId,
+  carKey,
+  driverName,
+  time,
+  weather,
+  replayFrames
+}) {
+  if (!user || !user.uid || user.emailVerified !== true) return { uploaded: false, reason: 'unauthenticated' };
+  const encoded = encodeRunReplayFrames(replayFrames, 2400);
+  if (!encoded) return { uploaded: false, reason: 'no_frames' };
+
+  const cleanTime = Math.round(Number(time) * 1000) / 1000;
+  const cleanDriver = sanitizeDriverName(driverName, 'DRIVER');
+  const cleanWeather = weather === 'RAIN' ? 'RAIN' : 'DRY';
+
+  const payload = {
+    ownerId: user.uid,
+    courseId,
+    carKey,
+    driverName: cleanDriver,
+    time: cleanTime,
+    weather: cleanWeather,
+    frameCount: encoded.frameCount,
+    frames: encoded.frames,
+    isPublic: true
+  };
+  const check = validateRunReplayPayload(payload);
+  if (!check.valid) return { uploaded: false, reason: check.reason };
+
+  const replayId = buildEntryDocId(user.uid, courseId, carKey);
+  const docPath = `${RUN_REPLAYS_COLLECTION}/${replayId}`;
+  const docRef = doc(db, RUN_REPLAYS_COLLECTION, replayId);
+
+  let exists = false;
+  try {
+    const snap = await getDoc(docRef);
+    exists = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+
+  if (exists) {
+    try {
+      await updateDoc(docRef, {
+        driverName: cleanDriver,
+        time: cleanTime,
+        weather: cleanWeather,
+        frameCount: encoded.frameCount,
+        frames: encoded.frames,
+        updatedAt: serverTimestamp()
+      });
+      return { uploaded: true, replayId };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  } else {
+    try {
+      await setDoc(docRef, {
+        ...payload,
+        updatedAt: serverTimestamp()
+      });
+      return { uploaded: true, replayId };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+  }
+  return { uploaded: false, reason: 'unknown' };
+}
+
 export async function adminResetCourseLeaderboard(courseId) {
   const path = LEADERBOARD_COLLECTION;
   const q = query(
@@ -406,6 +517,23 @@ export async function adminResetCourseLeaderboard(courseId) {
       count++;
     });
   }
+
+  // Also clear archived Top 5 replays for this course
+  try {
+    const rq = query(
+      collection(db, RUN_REPLAYS_COLLECTION),
+      where('isPublic', '==', true),
+      where('courseId', '==', courseId),
+      limit(100)
+    );
+    const rSnap = await getDocs(rq);
+    if (rSnap && !rSnap.empty) {
+      rSnap.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+        count++;
+      });
+    }
+  } catch {}
 
   // Also clear any World Record ghosts stored for this course
   for (const carKey of VALID_CARS) {

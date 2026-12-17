@@ -13,6 +13,7 @@ import {
   CALLSIGN_STORAGE_KEY,
   LOCAL_PB_STORAGE_KEY,
   GHOST_PREFS_STORAGE_KEY,
+  GFX_QUALITY_STORAGE_KEY,
   CAR_META,
   formatTime,
   sanitizeDriverName,
@@ -22,9 +23,12 @@ import {
   getEffectivePersonalCourseStats,
   queryLeaderboard,
   getCarClassSummary,
+  isTopFiveInClass,
   computeGhostDelta,
   clampStartBarricadePos,
   computeUnlimitedAtmosphere,
+  packKeyMask,
+  unpackKeyMask,
   sampleReplayFrame,
   computeReplayCamera
 } from './leaderboard.js';
@@ -40,7 +44,9 @@ import {
   deleteUserCourseEntries,
   adminResetCourseLeaderboard,
   fetchCourseWorldRecordGhost,
-  uploadCourseWorldRecordGhost
+  uploadCourseWorldRecordGhost,
+  fetchLeaderboardRunReplay,
+  uploadLeaderboardRunReplay
 } from './firebase.js';
 
 const FIXED_DT = 1 / 120;
@@ -159,21 +165,56 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   // ==========================================================================
-  // CANVAS, AUDIO & DOM REFERENCES
+  // CANVAS, GRAPHICS QUALITY, PRE-BAKED SPRITES, AUDIO & DOM REFERENCES
   // ==========================================================================
   const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
   const miniCanvas = document.getElementById('minimapCanvas');
   const miniCtx = miniCanvas.getContext('2d');
   const audio = new TougeAudio();
 
+  const storedGfx = loadStorage(GFX_QUALITY_STORAGE_KEY, null);
+  let gfxQuality = storedGfx === 'LOW' ? 'LOW' : 'HIGH';
+  let gfxUserPinned = storedGfx === 'LOW' || storedGfx === 'HIGH';
+  let gfxAutoSwitched = false;
+  document.body.dataset.gfx = gfxQuality.toLowerCase();
+
+  let viewW = window.innerWidth;
+  let viewH = window.innerHeight;
+
+  function buildLampGlowSprite(innerColor, midColor) {
+    const off = document.createElement('canvas');
+    off.width = 256;
+    off.height = 256;
+    const octx = off.getContext('2d');
+    const g = octx.createRadialGradient(128, 128, 6, 128, 128, 128);
+    g.addColorStop(0, innerColor);
+    g.addColorStop(0.55, midColor);
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    octx.fillStyle = g;
+    octx.fillRect(0, 0, 256, 256);
+    return off;
+  }
+
+  const LAMP_SPRITES = {
+    gpDry: buildLampGlowSprite('rgba(210, 235, 255, 0.22)', 'rgba(255, 140, 32, 0.06)'),
+    gpWet: buildLampGlowSprite('rgba(210, 235, 255, 0.24)', 'rgba(130, 190, 255, 0.11)'),
+    tougeDry: buildLampGlowSprite('rgba(255, 166, 52, 0.24)', 'rgba(255, 140, 32, 0.08)'),
+    tougeWet: buildLampGlowSprite('rgba(255, 180, 80, 0.30)', 'rgba(130, 190, 255, 0.11)')
+  };
+
   let initialized = false;
   function resizeCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(window.innerWidth * dpr);
-    canvas.height = Math.floor(window.innerHeight * dpr);
+    viewW = window.innerWidth;
+    viewH = window.innerHeight;
+    const dpr = gfxQuality === 'LOW' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.floor(viewW * dpr);
+    canvas.height = Math.floor(viewH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (initialized) renderIdleFrame();
+    if (initialized) {
+      if (replayState.active) renderReplayAtCurrentTime(0);
+      else renderIdleFrame();
+    }
   }
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
@@ -203,7 +244,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     bannerToast: $('bannerToast'), toastSub: $('toastSub'), toastMain: $('toastMain'),
     btnTrackHud: $('btnTrackHud'), btnCarHud: $('btnCarHud'),
     btnWeatherHud: $('btnWeatherHud'), btnLeaderboardHud: $('btnLeaderboardHud'),
-    btnMute: $('btnMute'), btnMenu: $('btnMenu'),
+    btnGfxHud: $('btnGfxHud'), btnMute: $('btnMute'), btnMenu: $('btnMenu'),
     gearVal: $('gearVal'), speedVal: $('speedVal'),
     overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
@@ -227,6 +268,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
     ghostGroup: $('ghostGroup'), ghostLabelHint: $('ghostLabelHint'),
     btnGhostPB: $('btnGhostPB'), btnGhostWR: $('btnGhostWR'),
+    gfxLabelHint: $('gfxLabelHint'), btnGfxHigh: $('btnGfxHigh'), btnGfxLow: $('btnGfxLow'),
     lbAuthSignedOut: $('lbAuthSignedOut'), lbAuthSignedIn: $('lbAuthSignedIn'),
     inputCallsign: $('inputCallsign'), btnGoogleSignIn: $('btnGoogleSignIn'), btnGoogleSignOut: $('btnGoogleSignOut'),
     lbAuthError: $('lbAuthError'),
@@ -240,7 +282,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayBar: $('replayBar'), replayMeta: $('replayMeta'),
     replayTime: $('replayTime'), replayDuration: $('replayDuration'),
     replayScrub: $('replayScrub'), btnReplayPlay: $('btnReplayPlay'),
-    btnReplayCam: $('btnReplayCam'), btnReplayClose: $('btnReplayClose')
+    btnReplayCam: $('btnReplayCam'), btnReplayClose: $('btnReplayClose'),
+    replayKeyHud: $('replayKeyHud'), replayKeyTelemetry: $('replayKeyTelemetry'),
+    rkW: $('rkW'), rkA: $('rkA'), rkS: $('rkS'), rkD: $('rkD'), rkSpace: $('rkSpace')
   };
 
   // ==========================================================================
@@ -293,9 +337,18 @@ function getCarGhostStorageKey(courseId, carKey) {
   const carGhostCache = {};
   const wrGhostCache = {};
   const wrGhostInFlight = {};
+  const lbReplayCache = {};
   let lastUnlimPhaseId = 'DUSK';
   let replayRec = [];
   let replayData = null;
+  let frameCounter = 0;
+  const perfMonitor = { emaMs: 16.6, slowFrames: 0 };
+  const hudCache = {
+    primary: '', tertiary: '', deltaShow: '', deltaLabel: '', deltaText: '', deltaCls: '',
+    atmo: '', atmoPhase: '', weatherHud: '', driftPts: '', mult: '', driftLbl: '',
+    multPct: -1, comboPct: -1, speed: -1, gear: '', litCount: -1,
+    rkMask: -1, rkTelem: ''
+  };
   const replayState = {
     active: false,
     playing: true,
@@ -305,7 +358,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     camMode: 'TV',
     cam: null,
     rafId: null,
-    lastNow: 0
+    lastNow: 0,
+    returnTab: null
   };
 
   // Reset old local Time-Attack leaderboard & legacy local records once for fresh online start
@@ -497,7 +551,11 @@ function getCarGhostStorageKey(courseId, carKey) {
   let unlimNextSectorId = 1;
   let unlimBag = [];
 
-  const MAX_SKIDS = 2600;
+  const MAX_SKIDS_HIGH = 1200;
+  const MAX_SKIDS_LOW = 360;
+  function getMaxSkids() {
+    return gfxQuality === 'LOW' ? MAX_SKIDS_LOW : MAX_SKIDS_HIGH;
+  }
   let skidMarks = [];
   let skidWriteIdx = 0;
   let smokeParticles = [];
@@ -971,9 +1029,97 @@ function getCarGhostStorageKey(courseId, carKey) {
       tdSurf.className = row.weather === 'RAIN' ? 'surf-rain' : 'surf-dry';
       tdSurf.textContent = row.weather === 'RAIN' ? 'Rain' : 'Dry';
 
-      tr.append(tdRank, tdCar, tdDriver, tdTime, tdDrift, tdSurf);
+      const tdReplay = document.createElement('td');
+      tdReplay.className = 'replay-col';
+      if (row.classRank <= 5) {
+        const repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = 'lb-replay-btn';
+        if (lbReplayCache[row.id] === null) {
+          repBtn.textContent = 'No Replay';
+          repBtn.disabled = true;
+          repBtn.title = 'Run predates leaderboard replay archiving';
+        } else {
+          repBtn.textContent = 'Watch';
+          repBtn.setAttribute('aria-label', `Watch ${row.driverName} ${carShort} replay`);
+          repBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try { audio.init(); } catch {}
+            openLeaderboardReplay(row, repBtn);
+            repBtn.blur();
+          });
+        }
+        tdReplay.appendChild(repBtn);
+      } else {
+        const dash = document.createElement('span');
+        dash.className = 'lb-replay-dash';
+        dash.setAttribute('aria-hidden', 'true');
+        dash.textContent = '—';
+        tdReplay.appendChild(dash);
+      }
+
+      tr.append(tdRank, tdCar, tdDriver, tdTime, tdDrift, tdSurf, tdReplay);
       dom.lbTableBody.appendChild(tr);
     }
+  }
+
+  async function openLeaderboardReplay(row, btnEl) {
+    if (!row || !row.id) return;
+    if (lbReplayCache[row.id] === null) {
+      if (btnEl) {
+        btnEl.textContent = 'No Replay';
+        btnEl.disabled = true;
+      }
+      return;
+    }
+
+    let rep = lbReplayCache[row.id];
+    if (!rep) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.classList.add('loading');
+        btnEl.textContent = 'Loading...';
+      }
+      try {
+        rep = await fetchLeaderboardRunReplay(row.id);
+      } catch (err) {
+        console.warn('Failed to fetch leaderboard replay:', err);
+        rep = null;
+      }
+      if (btnEl) btnEl.classList.remove('loading');
+
+      if (!rep || !Array.isArray(rep.frames) || rep.frames.length < 2) {
+        lbReplayCache[row.id] = null;
+        if (btnEl) {
+          btnEl.textContent = 'No Replay';
+          btnEl.disabled = true;
+          btnEl.title = 'Run predates leaderboard replay archiving';
+        }
+        return;
+      }
+      lbReplayCache[row.id] = rep;
+      if (btnEl) {
+        btnEl.textContent = 'Watch';
+        btnEl.disabled = false;
+      }
+    }
+
+    const courseObj = getCourse(row.courseId);
+    replayData = {
+      frames: rep.frames,
+      nodes: courseObj.nodes,
+      mode: MODE_TA,
+      courseKey: row.courseId,
+      carKey: row.carKey,
+      weather: rep.weather === 'RAIN' ? 'RAIN' : 'DRY',
+      pbGhost: null,
+      wrGhost: null,
+      wasCrash: false,
+      driverName: row.driverName,
+      runTime: rep.time
+    };
+    replayState.returnTab = 'LEADERBOARD';
+    openReplay();
   }
 
   function refreshSetupUI() {
@@ -1030,6 +1176,56 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.btnGhostWR) {
       dom.btnGhostWR.classList.toggle('active-wr', ghostPrefs.wr);
       dom.btnGhostWR.setAttribute('aria-pressed', String(ghostPrefs.wr));
+    }
+
+    const isLowGfx = gfxQuality === 'LOW';
+    if (dom.btnGfxHigh) {
+      dom.btnGfxHigh.classList.toggle('active', !isLowGfx);
+      dom.btnGfxHigh.setAttribute('aria-pressed', String(!isLowGfx));
+    }
+    if (dom.btnGfxLow) {
+      dom.btnGfxLow.classList.toggle('active', isLowGfx);
+      dom.btnGfxLow.setAttribute('aria-pressed', String(isLowGfx));
+    }
+    if (dom.gfxLabelHint) {
+      dom.gfxLabelHint.textContent = gfxAutoSwitched ? 'Auto-Low' : 'Auto-Opt';
+    }
+    if (dom.btnGfxHud) {
+      dom.btnGfxHud.textContent = isLowGfx ? 'GFX: Low' : 'GFX: High';
+      dom.btnGfxHud.classList.toggle('gfx-low', isLowGfx);
+    }
+  }
+
+  function setGraphicsQuality(mode, fromUser = true, announce = false) {
+    const next = mode === 'LOW' ? 'LOW' : 'HIGH';
+    gfxQuality = next;
+    if (fromUser) {
+      gfxUserPinned = true;
+      gfxAutoSwitched = false;
+      saveStorage(GFX_QUALITY_STORAGE_KEY, next);
+    } else if (next === 'LOW') {
+      gfxAutoSwitched = true;
+    }
+    perfMonitor.slowFrames = 0;
+    document.body.dataset.gfx = next.toLowerCase();
+
+    if (next === 'LOW') {
+      const cap = MAX_SKIDS_LOW;
+      if (skidMarks.length > cap) {
+        skidMarks = skidMarks.slice(-cap);
+        skidWriteIdx = 0;
+      }
+      if (smokeParticles.length > 45) smokeParticles.length = 45;
+      if (sparkParticles.length > 40) sparkParticles.length = 40;
+      tailTrailL = [];
+      tailTrailR = [];
+      tailTrailC = [];
+    }
+
+    resizeCanvas();
+    refreshSetupUI();
+    if (announce) {
+      showBannerToast('Graphics Quality', next === 'LOW' ? 'Low (Fast FPS)' : 'High (Full FX)', 1400);
     }
   }
 
@@ -1207,12 +1403,12 @@ function getCarGhostStorageKey(courseId, carKey) {
     renderIdleFrame();
   }
 
-  async function postOnlineRun(runPayload, ghostFrames = null) {
+  async function postOnlineRun(runPayload, ghostFrames = null, replayFramesSnapshot = null) {
     const spec = CAR_PRESETS[runPayload.carKey] || CAR_PRESETS.AE86;
     const course = getCourse(runPayload.courseId);
 
     if (!currentUser) {
-      pendingOnlineRun = { ...runPayload, ghostFrames };
+      pendingOnlineRun = { ...runPayload, ghostFrames, replayFrames: replayFramesSnapshot };
       dom.resHeadline.textContent = runPayload.localImprovedTime
         ? `New Local ${spec.short} Personal Best on ${course.name}`
         : `${course.name} Finished · Saved Locally`;
@@ -1260,6 +1456,35 @@ function getCarGhostStorageKey(courseId, carKey) {
           }
         } catch (wrErr) {
           console.warn('Skipped WR ghost sync:', wrErr);
+        }
+      }
+
+      // Archive Top-5 class replay with keystroke mask when posting/improving a qualifying PB
+      if (
+        replayFramesSnapshot &&
+        replayFramesSnapshot.length >= 2 &&
+        (res.improvedTime || res.saved) &&
+        isTopFiveInClass(
+          getCourseEntries(runPayload.courseId),
+          runPayload.courseId,
+          runPayload.carKey,
+          runPayload.time,
+          currentUser.uid
+        )
+      ) {
+        try {
+          await uploadLeaderboardRunReplay({
+            user: currentUser,
+            courseId: runPayload.courseId,
+            carKey: runPayload.carKey,
+            driverName: driverCallsign,
+            time: runPayload.time,
+            weather: runPayload.weather,
+            frames: replayFramesSnapshot
+          });
+          delete lbReplayCache[res.entryId];
+        } catch (repErr) {
+          console.warn('Skipped Top-5 replay archive:', repErr);
         }
       }
 
@@ -1312,6 +1537,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     // Capture final replay frame at exact finish before saving PB ghost
     recordReplaySample();
     snapshotReplayData(false);
+    const replaySnapshot = replayRec.length >= 2 ? replayRec.slice() : null;
 
     // Always persist personal best locally first (never uploaded unless signed in)
     const localRes = recordLocalPersonalBest(localPbStore, {
@@ -1347,7 +1573,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     };
 
     if (!currentUser) {
-      pendingOnlineRun = { ...runPayload, ghostFrames: ghostSnapshot };
+      pendingOnlineRun = { ...runPayload, ghostFrames: ghostSnapshot, replayFrames: replaySnapshot };
       dom.resHeadline.textContent = localRes.improvedTime
         ? `New Local ${spec.short} Personal Best on ${activeCourse.name}`
         : `${activeCourse.name} Finished · Saved Locally`;
@@ -1360,7 +1586,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.resDetails.textContent = `Time ${formatTime(exactTime)} · Drift ${driftScore.toLocaleString()} · ${spec.short}`;
 
     openPauseMenu('Run Complete', 'FINISH', 'LEADERBOARD');
-    postOnlineRun(runPayload, ghostSnapshot);
+    postOnlineRun(runPayload, ghostSnapshot, replaySnapshot);
   }
 
   function triggerUnlimitedCrash() {
@@ -1412,7 +1638,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       inGutter: car.inGutter,
       nodeIdx: car.nearestArrayIdx,
       tickCount,
-      sectorProgress: gameMode === MODE_UNLIM ? (scoreState.distanceMeters / 260) : 0
+      sectorProgress: gameMode === MODE_UNLIM ? (scoreState.distanceMeters / 260) : 0,
+      keysMask: packKeyMask(keys)
     });
     const maxLen = gameMode === MODE_UNLIM ? 600 : 4800;
     if (replayRec.length > maxLen) {
@@ -1490,9 +1717,10 @@ function getCarGhostStorageKey(courseId, carKey) {
   // PARTICLES, TAILLIGHT TRAILS & SCORING HELPERS
   // ==========================================================================
   function addSkidSegment(x1, y1, x2, y2, alpha) {
+    const cap = getMaxSkids();
     const seg = { x1, y1, x2, y2, alpha };
-    if (skidMarks.length < MAX_SKIDS) skidMarks.push(seg);
-    else { skidMarks[skidWriteIdx] = seg; skidWriteIdx = (skidWriteIdx + 1) % MAX_SKIDS; }
+    if (skidMarks.length < cap) skidMarks.push(seg);
+    else { skidMarks[skidWriteIdx % cap] = seg; skidWriteIdx = (skidWriteIdx + 1) % cap; }
   }
 
   function bankActiveDrift() {
@@ -1511,7 +1739,11 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function spawnSparks(x, y, nx, ny, count = 16) {
-    for (let i = 0; i < count; i++) {
+    const low = gfxQuality === 'LOW';
+    const cap = low ? 40 : 120;
+    const emit = low ? Math.max(2, Math.round(count * 0.45)) : count;
+    for (let i = 0; i < emit; i++) {
+      if (sparkParticles.length >= cap) break;
       const ang = Math.atan2(-ny, -nx) + (Math.random() - 0.5) * 2.4;
       const spd = 110 + Math.random() * 270;
       sparkParticles.push({
@@ -1581,8 +1813,10 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
     const atmoRain = getActiveAtmosphere().rainIntensity;
     if (atmoRain > 0.04) {
-      const w = window.innerWidth, h = window.innerHeight;
-      for (const r of rainDrops) {
+      const w = viewW, h = viewH;
+      const dropLimit = gfxQuality === 'LOW' ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
+      for (let i = 0; i < dropLimit; i++) {
+        const r = rainDrops[i];
         r.x -= r.spd * 0.24 * dt; r.y += r.spd * dt;
         if (r.y > h + 20) { r.y = -20; r.x = Math.random() * (w + 260); }
         if (r.x < -30) r.x += w + 260;
@@ -1843,8 +2077,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     car.prevGear = car.gear;
     car.prevThrottle = throttleInput;
 
-    // Glowing Taillight Trails
-    if (car.speed > 90 && tickCount % 2 === 0) {
+    // Glowing Taillight Trails (skipped in Low GFX to save additive strokes)
+    if (gfxQuality !== 'LOW' && car.speed > 90 && tickCount % 2 === 0) {
       const maxLife = car.braking ? 0.36 : 0.22;
       const intensity = Math.min(1, (car.speed - 90) / 380);
       const tailDist = spec.isF1 ? 25.0 : 21.5;
@@ -1966,9 +2200,12 @@ function getCarGhostStorageKey(courseId, carKey) {
       } else if (!car.prevRearL) {
         car.prevRearL = { x: rlx, y: rly }; car.prevRearR = { x: rrx, y: rry };
       }
-      if (tickCount % 4 === 0) {
+      const smokeInterval = gfxQuality === 'LOW' ? 8 : 4;
+      const smokeCap = gfxQuality === 'LOW' ? 45 : 140;
+      if (tickCount % smokeInterval === 0 && smokeParticles.length < smokeCap) {
         const smokePoints = spec.isBike ? [[rlx, rly]] : [[rlx, rly], [rrx, rry]];
         for (const [sx, sy] of smokePoints) {
+          if (smokeParticles.length >= smokeCap) break;
           smokeParticles.push({
             x: sx + (Math.random() - 0.5) * 4, y: sy + (Math.random() - 0.5) * 4,
             vx: -car.vx * 0.08 + (Math.random() - 0.5) * 26, vy: -car.vy * 0.08 + (Math.random() - 0.5) * 26,
@@ -2229,13 +2466,18 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function drawF1Sprite(braking, rotorGlow, headlightScale = 1, activeTick = tickCount) {
+    const low = gfxQuality === 'LOW';
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beamAlpha = Math.min(0.5, 0.38 * headlightScale);
-    const beamGrad = ctx.createLinearGradient(22, 0, 340, 0);
-    beamGrad.addColorStop(0, `rgba(235, 248, 255, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(235, 248, 255, 0)');
-    ctx.fillStyle = beamGrad;
+    if (low) {
+      ctx.fillStyle = `rgba(235, 248, 255, ${(beamAlpha * 0.38).toFixed(3)})`;
+    } else {
+      const beamGrad = ctx.createLinearGradient(22, 0, 340, 0);
+      beamGrad.addColorStop(0, `rgba(235, 248, 255, ${beamAlpha})`);
+      beamGrad.addColorStop(1, 'rgba(235, 248, 255, 0)');
+      ctx.fillStyle = beamGrad;
+    }
     ctx.beginPath(); ctx.moveTo(24, -4); ctx.lineTo(340, -68); ctx.lineTo(340, 68); ctx.lineTo(24, 4); ctx.closePath(); ctx.fill();
     ctx.restore();
 
@@ -2284,7 +2526,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (braking || (Math.floor(activeTick / 8) % 2 === 0)) {
       ctx.fillStyle = '#ff2244'; ctx.fillRect(-26.0, -1.6, 2.2, 3.2);
     }
-    if (braking) {
+    if (braking && !low) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const brkGrad = ctx.createRadialGradient(-26, 0, 2, -29, 0, 32);
       brkGrad.addColorStop(0, 'rgba(255, 25, 60, 0.72)'); brkGrad.addColorStop(1, 'rgba(255, 25, 60, 0)');
@@ -2293,6 +2535,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
   function drawMotoGPSprite(lean, braking, rotorGlow, wheelie = 0, headlightScale = 1) {
+    const low = gfxQuality === 'LOW';
     const latShift = lean * 5.2; // Bike & rider visibly lean sideways into the apex!
     const wheelieScale = 1 + wheelie * 0.07;
     ctx.scale(wheelieScale, 1 + wheelie * 0.03);
@@ -2301,10 +2544,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beamLen = 290 + wheelie * 45;
-    const beamGrad = ctx.createLinearGradient(16, 0, beamLen, 0);
-    beamGrad.addColorStop(0, `rgba(220, 255, 230, ${Math.min(0.48, 0.36 * headlightScale)})`);
-    beamGrad.addColorStop(1, 'rgba(220, 255, 230, 0)');
-    ctx.fillStyle = beamGrad;
+    const beamAlpha = Math.min(0.48, 0.36 * headlightScale);
+    if (low) {
+      ctx.fillStyle = `rgba(220, 255, 230, ${(beamAlpha * 0.38).toFixed(3)})`;
+    } else {
+      const beamGrad = ctx.createLinearGradient(16, 0, beamLen, 0);
+      beamGrad.addColorStop(0, `rgba(220, 255, 230, ${beamAlpha})`);
+      beamGrad.addColorStop(1, 'rgba(220, 255, 230, 0)');
+      ctx.fillStyle = beamGrad;
+    }
     ctx.beginPath();
     ctx.moveTo(18, -2.5); ctx.lineTo(beamLen, -44); ctx.lineTo(beamLen, 44); ctx.lineTo(18, 2.5);
     ctx.closePath(); ctx.fill();
@@ -2387,7 +2635,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     // Single Rear LED Tail/Brake Light
     ctx.fillStyle = braking ? '#ff1e42' : '#a8142b';
     ctx.fillRect(-19.5, -1.5 + latShift * 0.5, 2.0, 3.0);
-    if (braking) {
+    if (braking && !low) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const brkGrad = ctx.createRadialGradient(-19.5, latShift * 0.5, 1, -22, latShift * 0.5, 24);
       brkGrad.addColorStop(0, 'rgba(255, 25, 60, 0.75)');
@@ -2399,21 +2647,29 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function drawQuattroSprite(roll, braking, rotorGlow, headlightScale = 1) {
+    const low = gfxQuality === 'LOW';
     // Wide Quad-Pod Group B Rally High-Beams
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beamAlpha = Math.min(0.55, 0.38 * headlightScale);
-    const beamGrad = ctx.createLinearGradient(20, 0, 315, 0);
-    beamGrad.addColorStop(0, `rgba(255, 246, 198, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(255, 246, 198, 0)');
-    ctx.fillStyle = beamGrad;
-    for (const yOff of [-8.5, -3.2, 3.2, 8.5]) {
+    if (low) {
+      ctx.fillStyle = `rgba(255, 246, 198, ${(beamAlpha * 0.36).toFixed(3)})`;
       ctx.beginPath();
-      ctx.moveTo(22, yOff);
-      ctx.lineTo(315, yOff - 52);
-      ctx.lineTo(315, yOff + 52);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(22, -9); ctx.lineTo(300, -68); ctx.lineTo(300, 68); ctx.lineTo(22, 9);
+      ctx.closePath(); ctx.fill();
+    } else {
+      const beamGrad = ctx.createLinearGradient(20, 0, 315, 0);
+      beamGrad.addColorStop(0, `rgba(255, 246, 198, ${beamAlpha})`);
+      beamGrad.addColorStop(1, 'rgba(255, 246, 198, 0)');
+      ctx.fillStyle = beamGrad;
+      for (const yOff of [-8.5, -3.2, 3.2, 8.5]) {
+        ctx.beginPath();
+        ctx.moveTo(22, yOff);
+        ctx.lineTo(315, yOff - 52);
+        ctx.lineTo(315, yOff + 52);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     ctx.restore();
 
@@ -2502,7 +2758,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = braking ? '#ff1e42' : '#9c162b';
     ctx.fillRect(-23.0, -9.2, 2.2, 5.4);
     ctx.fillRect(-23.0, 3.8, 2.2, 5.4);
-    if (braking) {
+    if (braking && !low) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const brkGrad = ctx.createRadialGradient(-24, 0, 2, -28, 0, 32);
       brkGrad.addColorStop(0, 'rgba(255, 30, 66, 0.72)');
@@ -2548,16 +2804,24 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (spec.isBike) { drawMotoGPSprite(lean, braking, rotorGlow, wheelie, headlightScale); ctx.restore(); return; }
     if (spec.isRally) { drawQuattroSprite(roll, braking, rotorGlow, headlightScale); ctx.restore(); return; }
 
+    const low = gfxQuality === 'LOW';
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const wetTint = rainLevel > 0.35;
     const beamAlpha = Math.min(0.48, (wetTint ? 0.36 : 0.30) * headlightScale);
-    const beamGrad = ctx.createLinearGradient(18, 0, 260, 0);
-    beamGrad.addColorStop(0, wetTint ? `rgba(220, 244, 255, ${beamAlpha})` : `rgba(255, 244, 210, ${beamAlpha})`);
-    beamGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
-    ctx.fillStyle = beamGrad;
-    for (const yOff of [-7, 7]) {
-      ctx.beginPath(); ctx.moveTo(20, yOff); ctx.lineTo(260, yOff - 46); ctx.lineTo(260, yOff + 46); ctx.closePath(); ctx.fill();
+    if (low) {
+      ctx.fillStyle = wetTint
+        ? `rgba(220, 244, 255, ${(beamAlpha * 0.38).toFixed(3)})`
+        : `rgba(255, 244, 210, ${(beamAlpha * 0.38).toFixed(3)})`;
+      ctx.beginPath(); ctx.moveTo(20, -8); ctx.lineTo(250, -56); ctx.lineTo(250, 56); ctx.lineTo(20, 8); ctx.closePath(); ctx.fill();
+    } else {
+      const beamGrad = ctx.createLinearGradient(18, 0, 260, 0);
+      beamGrad.addColorStop(0, wetTint ? `rgba(220, 244, 255, ${beamAlpha})` : `rgba(255, 244, 210, ${beamAlpha})`);
+      beamGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
+      ctx.fillStyle = beamGrad;
+      for (const yOff of [-7, 7]) {
+        ctx.beginPath(); ctx.moveTo(20, yOff); ctx.lineTo(260, yOff - 46); ctx.lineTo(260, yOff + 46); ctx.closePath(); ctx.fill();
+      }
     }
     ctx.restore();
 
@@ -2599,7 +2863,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = braking ? '#ff1e42' : '#8f1628';
     ctx.fillRect(-22.2, -9.5, 2.5, 5.5); ctx.fillRect(-22.2, 4.0, 2.5, 5.5);
 
-    if (braking) {
+    if (braking && !low) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const brkGrad = ctx.createRadialGradient(-23, 0, 2, -26, 0, 30);
       brkGrad.addColorStop(0, 'rgba(255, 30, 66, 0.65)'); brkGrad.addColorStop(1, 'rgba(255, 30, 66, 0)');
@@ -2659,7 +2923,8 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function renderWorld(alpha, replayOverride = null) {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = viewW, h = viewH;
+    const isLowGfx = gfxQuality === 'LOW';
     const isReplay = Boolean(replayOverride);
     const mode = isReplay ? replayOverride.mode : gameMode;
     const course = isReplay ? getCourse(replayOverride.courseKey) : activeCourse;
@@ -2821,21 +3086,38 @@ function getCarGhostStorageKey(courseId, carKey) {
         else if (n.marker === 'FINISH_GANTRY') { drawGateRoadPaint(n, true); overheadGantries.push({ node: n, isFinish: true }); }
       }
 
-      // Tire Skid Marks (live gameplay only so scrubbed replays stay clean)
-      if (!isReplay) {
-        ctx.strokeStyle = '#090b10'; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
-        const skidCount = skidMarks.length, isRingFull = skidCount === MAX_SKIDS;
-        for (let i = 0; i < skidCount; i++) {
-          const s = skidMarks[i];
-          if (Math.abs(s.x1 - interpCamX) > 1600 || Math.abs(s.y1 - interpCamY) > 1300) continue;
-          const fade = isRingFull ? Math.min(1, (((i - skidWriteIdx + MAX_SKIDS) % MAX_SKIDS) / MAX_SKIDS) * 4.0) : 1;
-          ctx.globalAlpha = s.alpha * fade;
-          ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke();
+      // Tire Skid Marks (alpha-bucketed into 3 batched strokes for high FPS)
+      if (!isReplay && skidMarks.length > 0) {
+        const cap = getMaxSkids();
+        const skidCount = skidMarks.length;
+        const isRingFull = skidCount >= cap;
+        const cullX = (w * 0.5) / interpZoom + 180;
+        const cullY = (h * 0.5) / interpZoom + 180;
+        ctx.strokeStyle = '#090b10';
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        const bandAlphas = [0.22, 0.44, 0.68];
+        for (let b = 0; b < 3; b++) {
+          ctx.globalAlpha = bandAlphas[b];
+          ctx.beginPath();
+          let drawn = false;
+          for (let i = 0; i < skidCount; i++) {
+            const s = skidMarks[i];
+            if (Math.abs(s.x1 - interpCamX) > cullX || Math.abs(s.y1 - interpCamY) > cullY) continue;
+            const fade = isRingFull ? Math.min(1, (((i - skidWriteIdx + cap) % cap) / cap) * 4.0) : 1;
+            const a = s.alpha * fade;
+            const bucket = a < 0.28 ? 0 : (a < 0.50 ? 1 : 2);
+            if (bucket !== b) continue;
+            ctx.moveTo(s.x1, s.y1);
+            ctx.lineTo(s.x2, s.y2);
+            drawn = true;
+          }
+          if (drawn) ctx.stroke();
         }
         ctx.globalAlpha = 1;
       }
 
-      // Guardrails
+      // Guardrails (posts batched by color to avoid per-post state thrashing)
       for (const side of [-1, 1]) {
         ctx.strokeStyle = 'rgba(145, 165, 192, 0.78)'; ctx.lineWidth = 2.6;
         ctx.beginPath();
@@ -2845,10 +3127,19 @@ function getCarGhostStorageKey(courseId, carKey) {
         }
         ctx.stroke();
 
+        ctx.fillStyle = '#3d4a5c';
         for (let i = iStart; i <= iEnd; i += 2) {
           const n = nodes[i];
+          if (Math.abs(n.kappa) > 0.0020 && Math.sign(n.kappa) !== side) continue;
           const px = n.x + n.nx * side * (n.halfWidth + 4.5), py = n.y + n.ny * side * (n.halfWidth + 4.5);
-          ctx.fillStyle = (Math.abs(n.kappa) > 0.0020 && Math.sign(n.kappa) !== side) ? '#ff7b29' : '#3d4a5c';
+          ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+        }
+
+        ctx.fillStyle = '#ff7b29';
+        for (let i = iStart; i <= iEnd; i += 2) {
+          const n = nodes[i];
+          if (!(Math.abs(n.kappa) > 0.0020 && Math.sign(n.kappa) !== side)) continue;
+          const px = n.x + n.nx * side * (n.halfWidth + 4.5), py = n.y + n.ny * side * (n.halfWidth + 4.5);
           ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
         }
       }
@@ -2941,10 +3232,12 @@ function getCarGhostStorageKey(courseId, carKey) {
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
       }
 
-      // Brake & Taillight Trails
-      drawGlowingTailRibbon(tailTrailL);
-      drawGlowingTailRibbon(tailTrailR);
-      drawGlowingTailRibbon(tailTrailC);
+      // Brake & Taillight Trails (skipped in Low GFX)
+      if (!isLowGfx) {
+        drawGlowingTailRibbon(tailTrailL);
+        drawGlowingTailRibbon(tailTrailR);
+        drawGlowingTailRibbon(tailTrailC);
+      }
 
       // Exhaust Backfire
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
@@ -2975,10 +3268,16 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Streetlamps (culled to visible viewport & scaled by Time-of-Day lampIntensity)
+    // Streetlamps (pre-baked offscreen glow sprites stamped with drawImage)
     if (atmo.lampIntensity > 0.05) {
       const lampCullX = (w * 0.5) / interpZoom + 240;
       const lampCullY = (h * 0.5) / interpZoom + 240;
+      const lampSprite = isGPCourse
+        ? (wetRender ? LAMP_SPRITES.gpWet : LAMP_SPRITES.gpDry)
+        : (wetRender ? LAMP_SPRITES.tougeWet : LAMP_SPRITES.tougeDry);
+      const radius = wetRender ? 205 : 175;
+      const diam = radius * 2;
+      const bulbColor = isGPCourse ? '#e6f4ff' : '#ffd28a';
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.min(1, atmo.lampIntensity);
@@ -2989,13 +3288,12 @@ function getCarGhostStorageKey(courseId, carKey) {
         const poolX = n.x + n.nx * side * (n.halfWidth * 0.25), poolY = n.y + n.ny * side * (n.halfWidth * 0.25);
         if (Math.abs(poolX - interpCamX) > lampCullX || Math.abs(poolY - interpCamY) > lampCullY) continue;
         const poleX = n.x + n.nx * side * (n.halfWidth + 10), poleY = n.y + n.ny * side * (n.halfWidth + 10);
-        const radius = wetRender ? 205 : 175;
-        const grad = ctx.createRadialGradient(poolX, poolY, 8, poolX, poolY, radius);
-        grad.addColorStop(0, isGPCourse ? 'rgba(210, 235, 255, 0.22)' : (wetRender ? 'rgba(255, 180, 80, 0.30)' : 'rgba(255, 166, 52, 0.24)'));
-        grad.addColorStop(0.55, wetRender ? 'rgba(130, 190, 255, 0.11)' : 'rgba(255, 140, 32, 0.08)');
-        grad.addColorStop(1, 'rgba(255, 130, 20, 0)');
-        ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(poolX, poolY, radius, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = isGPCourse ? '#e6f4ff' : '#ffd28a';
+        if (!isLowGfx) {
+          ctx.drawImage(lampSprite, poolX - radius, poolY - radius, diam, diam);
+        } else {
+          ctx.drawImage(lampSprite, poolX - radius * 0.72, poolY - radius * 0.72, diam * 0.72, diam * 0.72);
+        }
+        ctx.fillStyle = bulbColor;
         ctx.beginPath(); ctx.arc(poleX, poleY, 4.5, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
@@ -3044,7 +3342,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.save();
       ctx.strokeStyle = `rgba(185, 220, 255, ${(0.24 * Math.min(1, rainLevel)).toFixed(3)})`;
       ctx.lineWidth = 1.2;
-      const dropLimit = Math.max(12, Math.round(rainDrops.length * Math.min(1, rainLevel)));
+      const baseDrops = isLowGfx ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
+      const dropLimit = Math.max(10, Math.round(baseDrops * Math.min(1, rainLevel)));
       ctx.beginPath();
       for (let i = 0; i < dropLimit; i++) {
         const r = rainDrops[i];
@@ -3121,8 +3420,16 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   function updateHudTelemetry() {
     if (gameMode === MODE_TA) {
-      dom.valPrimary.textContent = formatTime(runTime);
-      dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
+      const nextPrimary = formatTime(runTime);
+      if (hudCache.primary !== nextPrimary) {
+        hudCache.primary = nextPrimary;
+        dom.valPrimary.textContent = nextPrimary;
+      }
+      const nextTertiary = scoreState.totalScore.toLocaleString();
+      if (hudCache.tertiary !== nextTertiary) {
+        hudCache.tertiary = nextTertiary;
+        dom.valTertiary.textContent = nextTertiary;
+      }
       const rec = getActiveCourseRecord();
       const useWrDelta = Boolean(ghostPrefs.wr && rec.wrGhost && rec.wrGhost.frames && rec.wrGhost.frames.length > 0);
       const usePbDelta = Boolean(!useWrDelta && ghostPrefs.pb && rec.ghost && rec.ghost.length > 0);
@@ -3130,7 +3437,11 @@ function getCarGhostStorageKey(courseId, carKey) {
         const targetFrames = useWrDelta ? rec.wrGhost.frames : rec.ghost;
         const targetBest = useWrDelta ? rec.wrGhost.time : rec.bestTime;
         const targetStride = useWrDelta ? (rec.wrGhost.stride || GHOST_STRIDE) : GHOST_STRIDE;
-        if (dom.lblDelta) dom.lblDelta.textContent = useWrDelta ? 'WR Delta' : 'PB Delta';
+        const nextDeltaLbl = useWrDelta ? 'WR Delta' : 'PB Delta';
+        if (dom.lblDelta && hudCache.deltaLabel !== nextDeltaLbl) {
+          hudCache.deltaLabel = nextDeltaLbl;
+          dom.lblDelta.textContent = nextDeltaLbl;
+        }
         const rawDelta = computeGhostDelta({
           ghost: targetFrames,
           ghostBestTime: targetBest,
@@ -3142,27 +3453,60 @@ function getCarGhostStorageKey(courseId, carKey) {
           ghostStride: targetStride
         });
         if (rawDelta !== null) {
-          dom.deltaRow.style.display = 'flex';
+          if (hudCache.deltaShow !== 'flex') {
+            hudCache.deltaShow = 'flex';
+            dom.deltaRow.style.display = 'flex';
+          }
           scoreState.smoothedDelta += (rawDelta - scoreState.smoothedDelta) * 0.14;
           const d = scoreState.smoothedDelta;
-          dom.valDelta.textContent = `${d <= 0 ? '-' : '+'}${Math.abs(d).toFixed(2)}s`;
-          dom.valDelta.className = d <= 0 ? 'stat-val ahead' : 'stat-val behind';
-        } else dom.deltaRow.style.display = 'none';
-      } else dom.deltaRow.style.display = 'none';
+          const nextDeltaTxt = `${d <= 0 ? '-' : '+'}${Math.abs(d).toFixed(2)}s`;
+          const nextDeltaCls = d <= 0 ? 'stat-val ahead' : 'stat-val behind';
+          if (hudCache.deltaText !== nextDeltaTxt) {
+            hudCache.deltaText = nextDeltaTxt;
+            dom.valDelta.textContent = nextDeltaTxt;
+          }
+          if (hudCache.deltaCls !== nextDeltaCls) {
+            hudCache.deltaCls = nextDeltaCls;
+            dom.valDelta.className = nextDeltaCls;
+          }
+        } else if (hudCache.deltaShow !== 'none') {
+          hudCache.deltaShow = 'none';
+          dom.deltaRow.style.display = 'none';
+        }
+      } else if (hudCache.deltaShow !== 'none') {
+        hudCache.deltaShow = 'none';
+        dom.deltaRow.style.display = 'none';
+      }
     } else {
       const cleared = Math.max(0, scoreState.sectorsCleared - 1);
-      dom.valPrimary.textContent = `${cleared} (${(scoreState.distanceMeters / 1000).toFixed(1)}KM)`;
-      dom.valTertiary.textContent = scoreState.totalScore.toLocaleString();
-      dom.deltaRow.style.display = 'none';
+      const nextPrimary = `${cleared} (${(scoreState.distanceMeters / 1000).toFixed(1)}KM)`;
+      if (hudCache.primary !== nextPrimary) {
+        hudCache.primary = nextPrimary;
+        dom.valPrimary.textContent = nextPrimary;
+      }
+      const nextTertiary = scoreState.totalScore.toLocaleString();
+      if (hudCache.tertiary !== nextTertiary) {
+        hudCache.tertiary = nextTertiary;
+        dom.valTertiary.textContent = nextTertiary;
+      }
+      if (hudCache.deltaShow !== 'none') {
+        hudCache.deltaShow = 'none';
+        dom.deltaRow.style.display = 'none';
+      }
       const atmo = getActiveAtmosphere();
-      if (dom.hudAtmosphere) {
+      if (dom.hudAtmosphere && (hudCache.atmo !== atmo.label || hudCache.atmoPhase !== atmo.phaseId)) {
+        hudCache.atmo = atmo.label;
+        hudCache.atmoPhase = atmo.phaseId;
         dom.hudAtmosphere.textContent = atmo.label;
         dom.hudAtmosphere.classList.remove('atmo-rain', 'atmo-fog', 'atmo-warm');
         if (atmo.phaseId === 'RAIN') dom.hudAtmosphere.classList.add('atmo-rain');
         else if (atmo.phaseId === 'FOG') dom.hudAtmosphere.classList.add('atmo-fog');
         else if (atmo.phaseId === 'DUSK' || atmo.phaseId === 'DAWN') dom.hudAtmosphere.classList.add('atmo-warm');
       }
-      if (dom.btnWeatherHud) dom.btnWeatherHud.textContent = atmo.label;
+      if (dom.btnWeatherHud && hudCache.weatherHud !== atmo.label) {
+        hudCache.weatherHud = atmo.label;
+        dom.btnWeatherHud.textContent = atmo.label;
+      }
     }
 
     const hasActiveCombo = scoreState.activeRaw >= 10 && scoreState.comboTimer > 0;
@@ -3170,10 +3514,22 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.driftPanel.classList.toggle('active-pulse', car.isDrifting && hasActiveCombo);
     dom.driftPanel.classList.toggle('wall-flash', car.wallFlashTimer > 0);
 
-    dom.activeDriftVal.textContent = `+${Math.round(scoreState.activeRaw * scoreState.multiplier).toLocaleString()}`;
-    dom.multVal.textContent = `${scoreState.multiplier}x`;
-    dom.multVal.classList.toggle('maxed', scoreState.multiplier >= 5);
-    dom.driftStatusLbl.textContent = car.inGutter ? 'Gutter Hook' : (car.isDrifting ? 'Drifting' : 'Chain Window');
+    const nextDriftPts = `+${Math.round(scoreState.activeRaw * scoreState.multiplier).toLocaleString()}`;
+    if (hudCache.driftPts !== nextDriftPts) {
+      hudCache.driftPts = nextDriftPts;
+      dom.activeDriftVal.textContent = nextDriftPts;
+    }
+    const nextMult = `${scoreState.multiplier}x`;
+    if (hudCache.mult !== nextMult) {
+      hudCache.mult = nextMult;
+      dom.multVal.textContent = nextMult;
+      dom.multVal.classList.toggle('maxed', scoreState.multiplier >= 5);
+    }
+    const nextDriftLbl = car.inGutter ? 'Gutter Hook' : (car.isDrifting ? 'Drifting' : 'Chain Window');
+    if (hudCache.driftLbl !== nextDriftLbl) {
+      hudCache.driftLbl = nextDriftLbl;
+      dom.driftStatusLbl.textContent = nextDriftLbl;
+    }
 
     if (dom.startLineHint) {
       dom.startLineHint.classList.toggle('hidden-hint', runStarted || overlayOpen);
@@ -3184,15 +3540,34 @@ function getCarGhostStorageKey(courseId, carKey) {
       const low = MULT_THRESHOLDS[scoreState.multiplier - 1], high = MULT_THRESHOLDS[scoreState.multiplier];
       multPct = Math.min(100, Math.max(0, ((scoreState.activeRaw - low) / (high - low)) * 100));
     }
-    dom.multProgressFill.style.width = `${multPct}%`;
-    dom.comboTimerFill.style.width = `${Math.max(0, (scoreState.comboTimer / scoreState.maxComboTime) * 100)}%`;
+    const roundedMultPct = Math.round(multPct);
+    if (hudCache.multPct !== roundedMultPct) {
+      hudCache.multPct = roundedMultPct;
+      dom.multProgressFill.style.width = `${roundedMultPct}%`;
+    }
+    const roundedComboPct = Math.round(Math.max(0, (scoreState.comboTimer / scoreState.maxComboTime) * 100));
+    if (hudCache.comboPct !== roundedComboPct) {
+      hudCache.comboPct = roundedComboPct;
+      dom.comboTimerFill.style.width = `${roundedComboPct}%`;
+    }
 
-    dom.speedVal.textContent = Math.round(car.speed * 0.245);
-    dom.gearVal.textContent = car.gear;
+    const kmh = Math.round(car.speed * 0.245);
+    if (hudCache.speed !== kmh) {
+      hudCache.speed = kmh;
+      dom.speedVal.textContent = kmh;
+    }
+    const gearStr = String(car.gear);
+    if (hudCache.gear !== gearStr) {
+      hudCache.gear = gearStr;
+      dom.gearVal.textContent = gearStr;
+    }
 
     const litCount = Math.round(car.rpmNorm * rpmLeds.length);
-    for (let i = 0; i < rpmLeds.length; i++) {
-      rpmLeds[i].className = i < litCount ? `rpm-led ${i < 6 ? 'on-low' : (i < 11 ? 'on-mid' : 'on-high')}` : 'rpm-led';
+    if (hudCache.litCount !== litCount) {
+      hudCache.litCount = litCount;
+      for (let i = 0; i < rpmLeds.length; i++) {
+        rpmLeds[i].className = i < litCount ? `rpm-led ${i < 6 ? 'on-low' : (i < 11 ? 'on-mid' : 'on-high')}` : 'rpm-led';
+      }
     }
     updatePaceNotes();
   }
@@ -3222,6 +3597,26 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
+  function syncReplayKeyHud(keysMask, gear, speed) {
+    const mask = Number(keysMask) || 0;
+    if (hudCache.rkMask !== mask) {
+      hudCache.rkMask = mask;
+      const st = unpackKeyMask(mask);
+      if (dom.rkW) dom.rkW.classList.toggle('active', st.up);
+      if (dom.rkA) dom.rkA.classList.toggle('active', st.left);
+      if (dom.rkS) dom.rkS.classList.toggle('active', st.down);
+      if (dom.rkD) dom.rkD.classList.toggle('active', st.right);
+      if (dom.rkSpace) dom.rkSpace.classList.toggle('active', st.handbrake);
+    }
+    const kmh = Math.round((Number(speed) || 0) * 0.245);
+    const gLabel = gear === 'R' ? 'R' : `G${gear || 1}`;
+    const telem = `${gLabel} · ${kmh} KM/H`;
+    if (dom.replayKeyTelemetry && hudCache.rkTelem !== telem) {
+      hudCache.rkTelem = telem;
+      dom.replayKeyTelemetry.textContent = telem;
+    }
+  }
+
   function renderReplayAtCurrentTime(dt = 0) {
     if (!replayData || !replayData.frames || replayData.frames.length < 2) return;
     const frameObj = sampleReplayFrame(replayData.frames, replayState.time);
@@ -3233,9 +3628,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     // Advance rain streaks smoothly during slow-mo replays when wet
     const atmo = getActiveAtmosphere(replayData.mode, frameObj.sectorProgress, replayData.weather === 'RAIN');
     if (dt > 0 && atmo.rainIntensity > 0.04) {
-      const w = window.innerWidth, h = window.innerHeight;
+      const w = viewW, h = viewH;
       const rainDt = dt * (replayState.playing ? replayState.speed : 0.15);
-      for (const r of rainDrops) {
+      const dropLimit = gfxQuality === 'LOW' ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
+      for (let i = 0; i < dropLimit; i++) {
+        const r = rainDrops[i];
         r.x -= r.spd * 0.24 * rainDt;
         r.y += r.spd * rainDt;
         if (r.y > h + 20) { r.y = -20; r.x = Math.random() * (w + 260); }
@@ -3256,26 +3653,29 @@ function getCarGhostStorageKey(courseId, carKey) {
       pbGhost: replayData.pbGhost,
       wrGhost: replayData.wrGhost
     });
+    syncReplayKeyHud(frameObj.keysMask || 0, frameObj.gear, frameObj.speed);
     syncReplayUI();
   }
 
   function replayFrameLoop(now) {
-    if (!replayState.active) {
+    if (!replayState.active || !replayState.playing) {
       replayState.rafId = null;
       return;
     }
     const rawDt = Math.min(0.05, Math.max(0, (now - replayState.lastNow) / 1000));
     replayState.lastNow = now;
 
-    if (replayState.playing) {
-      replayState.time = Math.min(replayState.duration, replayState.time + rawDt * replayState.speed);
-      if (replayState.time >= replayState.duration) {
-        replayState.playing = false;
-      }
+    replayState.time = Math.min(replayState.duration, replayState.time + rawDt * replayState.speed);
+    if (replayState.time >= replayState.duration) {
+      replayState.playing = false;
     }
 
     renderReplayAtCurrentTime(rawDt);
-    replayState.rafId = requestAnimationFrame(replayFrameLoop);
+    if (replayState.active && replayState.playing) {
+      replayState.rafId = requestAnimationFrame(replayFrameLoop);
+    } else {
+      replayState.rafId = null;
+    }
   }
 
   function openReplay() {
@@ -3299,18 +3699,23 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayState.camMode = 'TV';
     replayState.cam = null;
     replayState.lastNow = performance.now();
+    hudCache.rkMask = -1;
+    hudCache.rkTelem = '';
 
     const spec = CAR_PRESETS[replayData.carKey] || CAR_PRESETS.AE86;
     const courseLabel = replayData.mode === MODE_TA
       ? getCourse(replayData.courseKey).name.toUpperCase()
       : 'UNLIMITED SHUFFLE';
     if (dom.replayMeta) {
-      dom.replayMeta.textContent = `${courseLabel} · ${spec.short}${replayData.wasCrash ? ' · IMPACT' : ''}`;
+      const driverSuffix = replayData.driverName ? ` · ${replayData.driverName}` : '';
+      const crashSuffix = replayData.wasCrash ? ' · IMPACT' : '';
+      dom.replayMeta.textContent = `${courseLabel} · ${spec.short}${driverSuffix}${crashSuffix}`;
     }
 
     overlayOpen = true;
     dom.overlay.classList.add('hidden');
     if (dom.replayBar) dom.replayBar.classList.remove('hidden');
+    if (dom.replayKeyHud) dom.replayKeyHud.classList.remove('hidden');
     syncBodyState();
     audio.update(0.15, 0, 0, false, 0, spec.audioPitch, Boolean(spec.isRally));
     clearInputKeys();
@@ -3327,9 +3732,13 @@ function getCarGhostStorageKey(courseId, carKey) {
       replayState.rafId = null;
     }
     if (dom.replayBar) dom.replayBar.classList.add('hidden');
+    if (dom.replayKeyHud) dom.replayKeyHud.classList.add('hidden');
+    const returnTab = replayState.returnTab;
+    replayState.returnTab = null;
     if (reopenOverlay) {
       overlayOpen = true;
       dom.overlay.classList.remove('hidden');
+      if (returnTab) setModalTab(returnTab);
       syncBodyState();
       renderIdleFrame();
     }
@@ -3344,6 +3753,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayState.playing = !replayState.playing;
     replayState.lastNow = performance.now();
     syncReplayUI();
+    if (replayState.playing && !replayState.rafId) {
+      replayState.rafId = requestAnimationFrame(replayFrameLoop);
+    }
   }
 
   function setReplaySpeed(spd) {
@@ -3512,7 +3924,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (signedInUser && pendingOnlineRun) {
         const toPost = pendingOnlineRun;
         pendingOnlineRun = null;
-        await postOnlineRun(toPost, toPost.ghostFrames || null);
+        await postOnlineRun(toPost, toPost.ghostFrames || null, toPost.replayFrames || null);
       }
     } catch (err) {
       authError = formatAuthError(err);
@@ -3581,6 +3993,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     try {
       await deleteUserCourseEntries(currentUser, lbCourseKey, CAR_ORDER);
       clearCourseCarGhosts(lbCourseKey);
+      for (const cKey of CAR_ORDER) {
+        delete lbReplayCache[`${currentUser.uid}_${lbCourseKey}_${cKey}`];
+      }
       latestRunId = null;
       updateHudStaticMode();
       renderLeaderboardUI();
@@ -3604,6 +4019,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       await adminResetCourseLeaderboard(lbCourseKey);
       for (const cKey of CAR_ORDER) {
         delete wrGhostCache[`${lbCourseKey}::${cKey}`];
+      }
+      for (const key of Object.keys(lbReplayCache)) {
+        if (key.includes(`_${lbCourseKey}_`)) delete lbReplayCache[key];
       }
       latestRunId = null;
       updateHudStaticMode();
@@ -3636,8 +4054,14 @@ function getCarGhostStorageKey(courseId, carKey) {
   bindBtn(dom.btnPaceOff, () => setPaceNotes(false));
   bindBtn(dom.btnGhostPB, () => toggleGhostPref('PB'));
   bindBtn(dom.btnGhostWR, () => toggleGhostPref('WR'));
+  bindBtn(dom.btnGfxHigh, () => setGraphicsQuality('HIGH', true, false));
+  bindBtn(dom.btnGfxLow, () => setGraphicsQuality('LOW', true, false));
+  bindBtn(dom.btnGfxHud, () => setGraphicsQuality(gfxQuality === 'LOW' ? 'HIGH' : 'LOW', true, true));
 
-  bindBtn(dom.btnWatchReplay, () => openReplay());
+  bindBtn(dom.btnWatchReplay, () => {
+    replayState.returnTab = null;
+    openReplay();
+  });
   bindBtn(dom.btnReplayPlay, () => toggleReplayPlay());
   bindBtn(dom.btnReplayCam, () => toggleReplayCam());
   bindBtn(dom.btnReplayClose, () => closeReplay(true));
@@ -3696,9 +4120,24 @@ function getCarGhostStorageKey(courseId, carKey) {
       return;
     }
 
-    const elapsed = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
+    const rawMs = Math.max(0, now - lastFrameTime);
+    const elapsed = Math.min(0.05, rawMs / 1000);
     lastFrameTime = now;
     accumulator += elapsed;
+
+    // Sustained-lag auto-optimizer: if High GFX drops under ~29fps for ~3s, drop to Low automatically
+    if (runStarted && !gfxUserPinned && gfxQuality === 'HIGH' && rawMs > 0 && rawMs < 250) {
+      perfMonitor.emaMs = perfMonitor.emaMs * 0.92 + rawMs * 0.08;
+      if (perfMonitor.emaMs > 34) {
+        perfMonitor.slowFrames++;
+        if (perfMonitor.slowFrames >= 180) {
+          setGraphicsQuality('LOW', false, false);
+          showBannerToast('Performance Mode', 'Auto-Switched to Low Graphics', 2200);
+        }
+      } else if (perfMonitor.slowFrames > 0) {
+        perfMonitor.slowFrames = Math.max(0, perfMonitor.slowFrames - 2);
+      }
+    }
 
     let subSteps = 0;
     while (accumulator >= FIXED_DT && subSteps < 6) {
@@ -3707,9 +4146,11 @@ function getCarGhostStorageKey(courseId, carKey) {
       subSteps++;
     }
 
+    frameCounter++;
     const alpha = Math.min(1, accumulator / FIXED_DT);
     renderWorld(alpha);
-    renderMinimap();
+    const miniStride = gfxQuality === 'LOW' ? 4 : 2;
+    if (frameCounter % miniStride === 0) renderMinimap();
     updateHudTelemetry();
 
     if (!overlayOpen) {

@@ -152,6 +152,78 @@
         "updatedAt"
       ]
     },
+    "RunReplay": {
+      "title": "RunReplay",
+      "description": "Compact public replay with pose telemetry and WASD+Space keystrokes for Top 5 per-course, per-car leaderboard entries.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver who recorded this replay.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "description": "Course identifier.",
+          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
+          "maxLength": 20
+        },
+        "carKey": {
+          "type": "string",
+          "description": "Vehicle chassis identifier.",
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
+          "maxLength": 10
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Public racing callsign (non-PII).",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$"
+        },
+        "time": {
+          "type": "number",
+          "description": "Time-Attack completion time in seconds."
+        },
+        "weather": {
+          "type": "string",
+          "description": "Surface weather condition during the recorded run.",
+          "enum": ["DRY", "RAIN"],
+          "maxLength": 4
+        },
+        "frameCount": {
+          "type": "number",
+          "description": "Number of packed replay frames."
+        },
+        "frames": {
+          "type": "array",
+          "description": "Bounded native list of compact comma-packed frame strings (pose + physics + 5-bit keystroke mask)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Explicit public visibility flag for Top 5 leaderboard replay reads."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this replay was archived."
+        }
+      },
+      "required": [
+        "ownerId",
+        "courseId",
+        "carKey",
+        "driverName",
+        "time",
+        "weather",
+        "frameCount",
+        "frames",
+        "isPublic",
+        "updatedAt"
+      ]
+    },
     "AdminRole": {
       "title": "AdminRole",
       "description": "Admin UID marker document for online leaderboard moderation.",
@@ -178,6 +250,12 @@
         "$ref": "#/entities/CourseGhost"
       },
       "description": "Public #1 World Record ghost trajectories keyed as {courseId}_{carKey}."
+    },
+    "/runReplays/{replayId}": {
+      "schema": {
+        "$ref": "#/entities/RunReplay"
+      },
+      "description": "Public Top 5 per-course, per-car leaderboard run replays with keystrokes keyed as {ownerId}_{courseId}_{carKey}."
     },
     "/admins/{adminUid}": {
       "schema": {

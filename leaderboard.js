@@ -5,6 +5,37 @@ export const ONLINE_RESET_FLAG_KEY = 'touge_online_lb_reset_v2';
 export const CALLSIGN_STORAGE_KEY = 'touge_driver_callsign_v1';
 export const LOCAL_PB_STORAGE_KEY = 'touge_local_pbs_v1';
 export const GHOST_PREFS_STORAGE_KEY = 'touge_ghost_prefs_v1';
+export const GFX_QUALITY_STORAGE_KEY = 'touge_gfx_quality_v1';
+
+export const KEY_BITS = Object.freeze({
+  UP: 1,
+  LEFT: 2,
+  DOWN: 4,
+  RIGHT: 8,
+  HANDBRAKE: 16
+});
+
+export function packKeyMask(keys) {
+  if (!keys || typeof keys !== 'object') return 0;
+  let mask = 0;
+  if (keys.up) mask |= KEY_BITS.UP;
+  if (keys.left) mask |= KEY_BITS.LEFT;
+  if (keys.down) mask |= KEY_BITS.DOWN;
+  if (keys.right) mask |= KEY_BITS.RIGHT;
+  if (keys.handbrake) mask |= KEY_BITS.HANDBRAKE;
+  return mask;
+}
+
+export function unpackKeyMask(mask) {
+  const m = Number.isFinite(mask) ? (Math.round(mask) & 31) : 0;
+  return {
+    up: Boolean(m & KEY_BITS.UP),
+    left: Boolean(m & KEY_BITS.LEFT),
+    down: Boolean(m & KEY_BITS.DOWN),
+    right: Boolean(m & KEY_BITS.RIGHT),
+    handbrake: Boolean(m & KEY_BITS.HANDBRAKE)
+  };
+}
 
 export const VALID_COURSES = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
 export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
@@ -170,6 +201,20 @@ export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', 
     }
   }
 
+  // Compute per-car time rank (1..N within each vehicle class on this course)
+  const classRankById = {};
+  const byCar = {};
+  for (const entry of list) {
+    if (!byCar[entry.carKey]) byCar[entry.carKey] = [];
+    byCar[entry.carKey].push(entry);
+  }
+  for (const carKey of Object.keys(byCar)) {
+    const sortedCar = byCar[carKey].slice().sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
+    sortedCar.forEach((e, idx) => {
+      classRankById[e.id] = idx + 1;
+    });
+  }
+
   let filtered = list.slice();
   if (scope === 'PLAYER') {
     filtered = currentUid ? filtered.filter((e) => e.ownerId === currentUid) : [];
@@ -187,9 +232,20 @@ export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', 
   return filtered.map((entry, idx) => ({
     ...entry,
     rank: idx + 1,
+    classRank: classRankById[entry.id] || 999,
     isMine: Boolean(currentUid && entry.ownerId === currentUid),
     isClassRecord: Boolean(carFastestId[entry.carKey] && carFastestId[entry.carKey].id === entry.id)
   }));
+}
+
+export function isTopFiveInClass(entries, courseId, carKey, candidateTime, ownerId = null) {
+  if (!Number.isFinite(candidateTime) || candidateTime <= 0.5) return false;
+  const list = Array.isArray(entries) ? entries : [];
+  const rivals = list
+    .filter((e) => e && e.courseId === courseId && e.carKey === carKey && (!ownerId || e.ownerId !== ownerId))
+    .sort((a, b) => a.time - b.time);
+  if (rivals.length < 5) return true;
+  return candidateTime <= rivals[4].time;
 }
 
 export function getCarClassSummary(entries, carOrder, currentUid = null) {
@@ -646,31 +702,163 @@ export function sampleReplayFrame(frames, timeSec) {
   const span = Math.max(1e-5, f1.t - f0.t);
   const a = Math.max(0, Math.min(1, (clamped - f0.t) / span));
 
+  const x0 = f0.x, y0 = f0.y;
+  const x1 = f1.x, y1 = f1.y;
+  const derivedVx = (x1 - x0) / span;
+  const derivedVy = (y1 - y0) / span;
+  const vx = Number.isFinite(f0.vx) && Number.isFinite(f1.vx) ? lerpNum(f0.vx, f1.vx, a) : derivedVx;
+  const vy = Number.isFinite(f0.vy) && Number.isFinite(f1.vy) ? lerpNum(f0.vy, f1.vy, a) : derivedVy;
+  const speed = Number.isFinite(f0.speed) && Number.isFinite(f1.speed)
+    ? lerpNum(f0.speed, f1.speed, a)
+    : Math.hypot(vx, vy);
+
   return {
     t: clamped,
     relTime: clamped - startT,
     duration,
     progress: (clamped - startT) / duration,
     idx: lo,
-    x: lerpNum(f0.x, f1.x, a),
-    y: lerpNum(f0.y, f1.y, a),
-    vx: lerpNum(f0.vx, f1.vx, a),
-    vy: lerpNum(f0.vy, f1.vy, a),
+    x: lerpNum(x0, x1, a),
+    y: lerpNum(y0, y1, a),
+    vx,
+    vy,
     angle: lerpAngleRad(f0.angle, f1.angle, a),
-    roll: lerpNum(f0.roll, f1.roll, a),
-    lean: lerpNum(f0.lean, f1.lean, a),
-    wheelie: lerpNum(f0.wheelie, f1.wheelie, a),
-    rotorGlow: lerpNum(f0.rotorGlow, f1.rotorGlow, a),
-    speed: lerpNum(f0.speed, f1.speed, a),
-    rpmNorm: lerpNum(f0.rpmNorm, f1.rpmNorm, a),
-    gear: a < 0.5 ? f0.gear : f1.gear,
-    braking: a < 0.5 ? f0.braking : f1.braking,
-    isDrifting: a < 0.5 ? f0.isDrifting : f1.isDrifting,
-    inGutter: a < 0.5 ? f0.inGutter : f1.inGutter,
-    nodeIdx: Math.round(lerpNum(f0.nodeIdx, f1.nodeIdx, a)),
-    tickCount: Math.round(lerpNum(f0.tickCount, f1.tickCount, a)),
-    sectorProgress: lerpNum(f0.sectorProgress || 0, f1.sectorProgress || 0, a)
+    roll: lerpNum(f0.roll || 0, f1.roll || 0, a),
+    lean: lerpNum(f0.lean || 0, f1.lean || 0, a),
+    wheelie: lerpNum(f0.wheelie || 0, f1.wheelie || 0, a),
+    rotorGlow: lerpNum(f0.rotorGlow || 0, f1.rotorGlow || 0, a),
+    speed,
+    rpmNorm: lerpNum(f0.rpmNorm || 0, f1.rpmNorm || 0, a),
+    gear: a < 0.5 ? (f0.gear || 1) : (f1.gear || 1),
+    braking: a < 0.5 ? Boolean(f0.braking) : Boolean(f1.braking),
+    isDrifting: a < 0.5 ? Boolean(f0.isDrifting) : Boolean(f1.isDrifting),
+    inGutter: a < 0.5 ? Boolean(f0.inGutter) : Boolean(f1.inGutter),
+    nodeIdx: Math.round(lerpNum(f0.nodeIdx || 0, f1.nodeIdx || 0, a)),
+    tickCount: Math.round(lerpNum(f0.tickCount || 0, f1.tickCount || 0, a)),
+    sectorProgress: lerpNum(f0.sectorProgress || 0, f1.sectorProgress || 0, a),
+    keysMask: a < 0.5 ? ((f0.keysMask || 0) & 31) : ((f1.keysMask || 0) & 31)
   };
+}
+
+// ==========================================================================
+// TOP 5 LEADERBOARD RUN REPLAY CODEC & VALIDATION (NATIVE LIST, ZERO JSON)
+// ==========================================================================
+function packSingleReplayFrame(f) {
+  const t = Math.round((Number(f.t) || 0) * 100) / 100;
+  const x = Math.round(Number(f.x) || 0);
+  const y = Math.round(Number(f.y) || 0);
+  const ang = Math.round((Number(f.angle) || 0) * 100) / 100;
+  const roll = Math.round((Number(f.roll) || 0) * 100) / 100;
+  const lean = Math.round((Number(f.lean) || 0) * 100) / 100;
+  const wheelie = Math.round((Number(f.wheelie) || 0) * 100) / 100;
+  const rotor = Math.round((Number(f.rotorGlow) || 0) * 10) / 10;
+  const spd = Math.round(Number(f.speed) || 0);
+  const gear = f.gear === 'R' ? 0 : Math.max(1, Math.min(8, Math.round(Number(f.gear) || 1)));
+  const flags = (f.braking ? 1 : 0) | (f.isDrifting ? 2 : 0) | (f.inGutter ? 4 : 0);
+  const nodeIdx = Math.max(0, Math.round(Number(f.nodeIdx) || 0));
+  const tick = Math.max(0, Math.round(Number(f.tickCount) || 0));
+  const keysMask = Math.max(0, Math.min(31, Math.round(Number(f.keysMask) || 0)));
+  return `${t},${x},${y},${ang},${roll},${lean},${wheelie},${rotor},${spd},${gear},${flags},${nodeIdx},${tick},${keysMask}`;
+}
+
+export function encodeRunReplayFrames(rawFrames, maxFrames = 2400) {
+  if (!Array.isArray(rawFrames) || rawFrames.length < 2) return null;
+  const cap = Math.max(2, Math.min(2400, Math.floor(maxFrames)));
+  // Keep ~15-20Hz normally (step 1 or 2 from 30Hz recorder), or dynamically downsample long runs to fit cap
+  const baseStep = rawFrames.length > 1400 ? Math.ceil(rawFrames.length / Math.min(cap, 1800)) : 1;
+  const step = Math.max(1, baseStep);
+
+  const packed = [];
+  for (let i = 0; i < rawFrames.length; i += step) {
+    const s = packSingleReplayFrame(rawFrames[i]);
+    if (s.length <= 120) packed.push(s);
+    if (packed.length >= cap - 1) break;
+  }
+  const lastStr = packSingleReplayFrame(rawFrames[rawFrames.length - 1]);
+  if (packed.length === 0 || packed[packed.length - 1] !== lastStr) {
+    if (packed.length >= cap) packed[cap - 1] = lastStr;
+    else packed.push(lastStr);
+  }
+
+  if (packed.length < 2) return null;
+  return { frames: packed, frameCount: packed.length };
+}
+
+export function decodeRunReplayFrames(packedList) {
+  if (!Array.isArray(packedList) || packedList.length < 2 || packedList.length > 2400) return null;
+  const out = [];
+  for (const item of packedList) {
+    if (typeof item !== 'string' || item.length < 5 || item.length > 120) continue;
+    const parts = item.split(',');
+    if (parts.length < 14) continue;
+    const t = Number(parts[0]);
+    const x = Number(parts[1]);
+    const y = Number(parts[2]);
+    const angle = Number(parts[3]);
+    const roll = Number(parts[4]);
+    const lean = Number(parts[5]);
+    const wheelie = Number(parts[6]);
+    const rotorGlow = Number(parts[7]);
+    const speed = Number(parts[8]);
+    const gear = Number(parts[9]);
+    const flags = Number(parts[10]);
+    const nodeIdx = Number(parts[11]);
+    const tickCount = Number(parts[12]);
+    const keysMask = Number(parts[13]);
+    if (!Number.isFinite(t) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) continue;
+    out.push({
+      t,
+      x,
+      y,
+      vx: Math.cos(angle) * (Number.isFinite(speed) ? speed : 0),
+      vy: Math.sin(angle) * (Number.isFinite(speed) ? speed : 0),
+      angle,
+      roll: Number.isFinite(roll) ? roll : 0,
+      lean: Number.isFinite(lean) ? lean : 0,
+      wheelie: Number.isFinite(wheelie) ? wheelie : 0,
+      rotorGlow: Number.isFinite(rotorGlow) ? rotorGlow : 0,
+      speed: Number.isFinite(speed) ? speed : 0,
+      rpmNorm: 0.5,
+      gear: Number.isFinite(gear) ? (Math.round(gear) === 0 ? 'R' : Math.max(1, Math.min(8, Math.round(gear)))) : 1,
+      braking: Boolean(flags & 1),
+      isDrifting: Boolean(flags & 2),
+      inGutter: Boolean(flags & 4),
+      nodeIdx: Number.isFinite(nodeIdx) ? Math.max(0, Math.round(nodeIdx)) : 0,
+      tickCount: Number.isFinite(tickCount) ? Math.max(0, Math.round(tickCount)) : 0,
+      sectorProgress: 0,
+      keysMask: Number.isFinite(keysMask) ? (Math.round(keysMask) & 31) : 0
+    });
+  }
+  return out.length >= 2 ? out : null;
+}
+
+export function validateRunReplayPayload(payload) {
+  if (!payload || typeof payload !== 'object') return { valid: false, reason: 'Invalid payload object' };
+  const { ownerId, courseId, carKey, driverName, time, weather, frameCount, frames, isPublic } = payload;
+
+  if (typeof ownerId !== 'string' || ownerId.length < 1 || ownerId.length > 128 || !ID_REGEX.test(ownerId)) {
+    return { valid: false, reason: 'Invalid ownerId' };
+  }
+  if (!VALID_COURSES.includes(courseId)) return { valid: false, reason: 'Invalid courseId' };
+  if (!VALID_CARS.includes(carKey)) return { valid: false, reason: 'Invalid carKey' };
+  if (typeof driverName !== 'string' || driverName.length < 1 || driverName.length > DRIVER_NAME_MAX || !DRIVER_NAME_REGEX.test(driverName)) {
+    return { valid: false, reason: 'Invalid driverName' };
+  }
+  if (typeof time !== 'number' || !Number.isFinite(time) || time <= 0.5 || time > 3600) {
+    return { valid: false, reason: 'Invalid time' };
+  }
+  if (weather !== 'DRY' && weather !== 'RAIN') return { valid: false, reason: 'Invalid weather' };
+  if (!Array.isArray(frames) || frames.length < 2 || frames.length > 2400) {
+    return { valid: false, reason: 'Invalid frames list' };
+  }
+  if (typeof frameCount !== 'number' || !Number.isInteger(frameCount) || frameCount !== frames.length) {
+    return { valid: false, reason: 'Invalid frameCount' };
+  }
+  if (typeof frames[0] !== 'string' || frames[0].length < 5 || frames[0].length > 120) {
+    return { valid: false, reason: 'Invalid packed frame entry' };
+  }
+  if (isPublic !== true) return { valid: false, reason: 'isPublic must be true' };
+  return { valid: true, reason: null };
 }
 
 export function computeReplayCamera(frame, aheadFrame, mode = 'TV', prevCam = null, dt = 1 / 60) {

@@ -24,6 +24,13 @@ import {
   validateCourseGhostPayload,
   UNLIMITED_PHASES,
   computeUnlimitedAtmosphere,
+  KEY_BITS,
+  packKeyMask,
+  unpackKeyMask,
+  isTopFiveInClass,
+  encodeRunReplayFrames,
+  decodeRunReplayFrames,
+  validateRunReplayPayload,
   sampleReplayFrame,
   computeReplayCamera
 } from '../leaderboard.js';
@@ -364,4 +371,107 @@ test('Instant Replay sampler and TV Zoom / Chase camera director interpolate smo
   assert.ok(tvCam.zoom > 0.7 && tvCam.zoom <= 1.45);
   assert.ok(Number.isFinite(chaseCam.x) && Number.isFinite(chaseCam.zoom));
 });
+
+test('keystroke bitmask packs and unpacks WASD + Space accurately', () => {
+  assert.equal(packKeyMask({ up: false, down: false, left: false, right: false, handbrake: false }), 0);
+  const mask = packKeyMask({ up: true, down: false, left: false, right: true, handbrake: true });
+  assert.equal(mask, KEY_BITS.UP | KEY_BITS.RIGHT | KEY_BITS.HANDBRAKE);
+  assert.deepEqual(unpackKeyMask(mask), {
+    up: true,
+    down: false,
+    left: false,
+    right: true,
+    handbrake: true
+  });
+});
+
+test('Top 5 per course/car classRank and isTopFiveInClass gate replays accurately', () => {
+  const entries = [
+    { ownerId: 'u1', courseId: 'AKINA', carKey: 'AE86', driverName: 'D1', time: 18.1, driftScore: 1000, weather: 'DRY', isPublic: true },
+    { ownerId: 'u2', courseId: 'AKINA', carKey: 'AE86', driverName: 'D2', time: 18.5, driftScore: 2000, weather: 'DRY', isPublic: true },
+    { ownerId: 'u3', courseId: 'AKINA', carKey: 'AE86', driverName: 'D3', time: 19.0, driftScore: 3000, weather: 'DRY', isPublic: true },
+    { ownerId: 'u4', courseId: 'AKINA', carKey: 'AE86', driverName: 'D4', time: 19.5, driftScore: 4000, weather: 'DRY', isPublic: true },
+    { ownerId: 'u5', courseId: 'AKINA', carKey: 'AE86', driverName: 'D5', time: 20.0, driftScore: 5000, weather: 'DRY', isPublic: true },
+    { ownerId: 'u6', courseId: 'AKINA', carKey: 'AE86', driverName: 'D6', time: 20.5, driftScore: 99999, weather: 'DRY', isPublic: true },
+    { ownerId: 'u7', courseId: 'AKINA', carKey: 'QUATTRO', driverName: 'R1', time: 16.0, driftScore: 3000, weather: 'RAIN', isPublic: true }
+  ].map(sanitizeOnlineEntry);
+
+  const byDrift = queryLeaderboard(entries, { carFilter: 'ALL', sortBy: 'DRIFT', scope: 'ALL' });
+  const d6Row = byDrift.find((r) => r.driverName === 'D6');
+  const r1Row = byDrift.find((r) => r.driverName === 'R1');
+  assert.equal(d6Row.classRank, 6, '6th fastest AE86 stays classRank 6 even when sorted by Drift');
+  assert.equal(r1Row.classRank, 1, 'Fastest QUATTRO has classRank 1');
+
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', 19.8, 'u_new'), true);
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', 20.2, 'u_new'), false);
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'AE86', 19.9, 'u5'), true);
+  assert.equal(isTopFiveInClass(entries, 'AKINA', 'QUATTRO', 25.0, 'u_new'), true);
+});
+
+test('runReplay native-list codec encodes, downsamples, decodes, preserves keysMask, and validates', () => {
+  const raw = [];
+  for (let i = 0; i < 60; i++) {
+    raw.push({
+      t: i * 0.05,
+      x: i * 10.5,
+      y: -i * 18.2,
+      angle: -1.57 + i * 0.005,
+      roll: 0.12,
+      lean: 0,
+      wheelie: 0,
+      rotorGlow: i > 40 ? 0.5 : 0,
+      speed: 420,
+      gear: i < 5 ? 'R' : 3,
+      braking: i > 40,
+      isDrifting: i > 20,
+      inGutter: false,
+      nodeIdx: 20 + i,
+      tickCount: i * 6,
+      keysMask: packKeyMask({ up: true, down: i > 40, left: false, right: i > 20, handbrake: i > 30 })
+    });
+  }
+
+  const encoded = encodeRunReplayFrames(raw, 40);
+  assert.ok(encoded);
+  assert.ok(Array.isArray(encoded.frames));
+  assert.ok(encoded.frames.length <= 40 && encoded.frames.length >= 2);
+  assert.equal(typeof encoded.frames[0], 'string');
+
+  const decoded = decodeRunReplayFrames(encoded.frames);
+  assert.equal(decoded.length, encoded.frames.length);
+  assert.equal(decoded[0].gear, 'R');
+  assert.equal(decoded[decoded.length - 1].gear, 3);
+  assert.equal(decoded[decoded.length - 1].keysMask, raw[raw.length - 1].keysMask);
+
+  // sampleReplayFrame preserves keysMask and derives vx/vy fallback cleanly
+  const sampled = sampleReplayFrame(decoded, 1.25);
+  assert.ok(Number.isFinite(sampled.vx) && Number.isFinite(sampled.vy));
+  assert.ok(sampled.keysMask > 0);
+
+  const valid = validateRunReplayPayload({
+    ownerId: 'uid_top',
+    courseId: 'AKINA',
+    carKey: 'QUATTRO',
+    driverName: 'WIKXO',
+    time: 16.5,
+    weather: 'RAIN',
+    frameCount: encoded.frameCount,
+    frames: encoded.frames,
+    isPublic: true
+  });
+  assert.equal(valid.valid, true);
+
+  assert.equal(validateRunReplayPayload({
+    ownerId: 'uid_top',
+    courseId: 'AKINA',
+    carKey: 'QUATTRO',
+    driverName: 'WIKXO',
+    time: 16.5,
+    weather: 'RAIN',
+    frameCount: 1,
+    frames: ['0,0,0'],
+    isPublic: true
+  }).valid, false);
+});
+
 
