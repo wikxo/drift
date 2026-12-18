@@ -28,6 +28,8 @@ import {
   computeGhostDelta,
   clampStartBarricadePos,
   computeUnlimitedAtmosphere,
+  computeTimeAttackAtmosphere,
+  stepWeatherDynamics,
   packKeyMask,
   unpackKeyMask,
   sampleReplayFrame,
@@ -296,6 +298,7 @@ function getCarGhostStorageKey(courseId, carKey) {
   let activeCourse = getCourse(selectedCourseKey);
   let selectedCarKey = 'AE86';
   let isRain = false;
+  let weatherState = { rainLevel: 0, surfaceWetness: 0, gripFactor: 1.0 };
   let paceNotesEnabled = true;
   let overlayOpen = true;
   let hasLaunchedOnce = false;
@@ -466,27 +469,25 @@ function getCarGhostStorageKey(courseId, carKey) {
     return promise;
   }
 
-  function getActiveAtmosphere(mode = gameMode, sectorProgressOverride = null, rainOverride = isRain) {
+  function getActiveAtmosphere(mode = gameMode, sectorProgressOverride = null, rainOverride = null) {
     if (mode === MODE_UNLIM) {
       const prog = sectorProgressOverride !== null ? sectorProgressOverride : (scoreState.distanceMeters / 260);
-      return computeUnlimitedAtmosphere(prog, 3);
+      const targetAtmo = computeUnlimitedAtmosphere(prog, 3);
+      if (sectorProgressOverride !== null) return targetAtmo;
+      const liveRain = weatherState.rainLevel;
+      const liveWet = weatherState.surfaceWetness;
+      return {
+        ...targetAtmo,
+        rainIntensity: liveRain,
+        surfaceWetness: liveWet,
+        gripFactor: 1.0 - 0.22 * liveWet
+      };
     }
-    const wet = Boolean(rainOverride);
-    return {
-      phaseId: wet ? 'RAIN' : 'NIGHT',
-      label: wet ? 'Rain' : 'Dry',
-      blend: 0,
-      skyColor: wet ? '#060a12' : '#0b0f17',
-      shoulderColor: wet ? '#080e17' : '#0c131d',
-      asphaltColor: wet ? '#131924' : '#1d222c',
-      ambientWashColor: null,
-      fogRgb: [14, 20, 32],
-      rainIntensity: wet ? 1 : 0,
-      fogDensity: 0,
-      lampIntensity: 1,
-      headlightIntensity: 1,
-      gripFactor: wet ? 0.78 : 1.0
-    };
+    if (rainOverride !== null) {
+      const level = typeof rainOverride === 'number' ? rainOverride : (rainOverride ? 1 : 0);
+      return computeTimeAttackAtmosphere(level, level);
+    }
+    return computeTimeAttackAtmosphere(weatherState.rainLevel, weatherState.surfaceWetness);
   }
 
   function getActiveCourseRecord() {
@@ -1179,8 +1180,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.btnWeatherDry) dom.btnWeatherDry.classList.toggle('active', isTA && !isRain);
     if (dom.btnWeatherRain) dom.btnWeatherRain.classList.toggle('active-rain', isTA && isRain);
     if (dom.btnWeatherHud) {
-      dom.btnWeatherHud.textContent = isTA ? (isRain ? 'Rain' : 'Dry') : atmo.label;
-      dom.btnWeatherHud.classList.toggle('rain-on', isTA ? isRain : atmo.rainIntensity > 0.35);
+      dom.btnWeatherHud.textContent = atmo.label;
+      dom.btnWeatherHud.classList.toggle('rain-on', atmo.rainIntensity > 0.2 || atmo.surfaceWetness > 0.35);
     }
 
     if (dom.btnPaceOn) dom.btnPaceOn.classList.toggle('active', paceNotesEnabled);
@@ -1302,10 +1303,20 @@ function getCarGhostStorageKey(courseId, carKey) {
       return;
     }
     isRain = !!rain;
+    // Snap immediately when choosing pre-race weather in setup menu;
+    // transition smoothly when switching live on track.
+    if (overlayOpen && !runStarted) {
+      const level = isRain ? 1 : 0;
+      weatherState = { rainLevel: level, surfaceWetness: level, gripFactor: 1.0 - 0.22 * level };
+    }
     refreshSetupUI();
     if (initialized && overlayOpen) renderIdleFrame();
     if (announce) {
-      showBannerToast('Surface Conditions', isRain ? 'Midnight Rain' : 'Dry Asphalt', 1300);
+      const liveTransition = !overlayOpen || runStarted;
+      const msg = liveTransition
+        ? (isRain ? 'Rain Moving In' : 'Skies Clearing')
+        : (isRain ? 'Midnight Rain' : 'Dry Asphalt');
+      showBannerToast('Surface Conditions', msg, 1500);
     }
   }
 
@@ -1707,6 +1718,12 @@ function getCarGhostStorageKey(courseId, carKey) {
     runFinished = false; runCrashed = false; runStarted = false;
     tickCount = 0; runTime = 0;
     lastUnlimPhaseId = 'DUSK';
+    const initialRain = (gameMode === MODE_TA && isRain) ? 1 : 0;
+    weatherState = {
+      rainLevel: initialRain,
+      surfaceWetness: initialRain,
+      gripFactor: 1.0 - 0.22 * initialRain
+    };
 
     skidMarks = []; skidWriteIdx = 0;
     smokeParticles = []; sparkParticles = []; flameParticles = []; floatingPopups = [];
@@ -1864,12 +1881,13 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (p.life <= 0) floatingPopups.splice(i, 1);
     }
     const atmoRain = getActiveAtmosphere().rainIntensity;
-    if (atmoRain > 0.04) {
+    if (atmoRain > 0.005) {
       const w = viewW, h = viewH;
+      const spdScale = 0.65 + 0.35 * Math.min(1, atmoRain);
       const dropLimit = gfxQuality === 'LOW' ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
       for (let i = 0; i < dropLimit; i++) {
         const r = rainDrops[i];
-        r.x -= r.spd * 0.24 * dt; r.y += r.spd * dt;
+        r.x -= r.spd * spdScale * 0.24 * dt; r.y += r.spd * spdScale * dt;
         if (r.y > h + 20) { r.y = -20; r.x = Math.random() * (w + 260); }
         if (r.x < -30) r.x += w + 260;
       }
@@ -1888,9 +1906,25 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (car.gutterPopupCooldown > 0) car.gutterPopupCooldown = Math.max(0, car.gutterPopupCooldown - dt);
 
     const spec = CAR_PRESETS[selectedCarKey];
+    if (!overlayOpen && !runFinished && !runCrashed) {
+      if (gameMode === MODE_UNLIM) {
+        const targetUnlim = computeUnlimitedAtmosphere(scoreState.distanceMeters / 260, 3);
+        weatherState = stepWeatherDynamics(weatherState, {
+          targetRain: targetUnlim.rainIntensity,
+          targetWetness: targetUnlim.surfaceWetness,
+          dt
+        });
+      } else {
+        weatherState = stepWeatherDynamics(weatherState, {
+          targetRain: isRain ? 1 : 0,
+          dt
+        });
+      }
+    }
     const activeAtmo = getActiveAtmosphere();
-    const wetness = Math.max(0, Math.min(1, (1 - activeAtmo.gripFactor) / 0.22));
-    const isWetSurface = activeAtmo.rainIntensity > 0.35;
+    const wetness = Number.isFinite(activeAtmo.surfaceWetness)
+      ? activeAtmo.surfaceWetness
+      : Math.max(0, Math.min(1, (1 - activeAtmo.gripFactor) / 0.22));
 
     car.prevX = car.x; car.prevY = car.y;
     car.prevAngle = car.angle; car.prevBodyRoll = car.bodyRoll;
@@ -1954,7 +1988,8 @@ function getCarGhostStorageKey(courseId, carKey) {
         accelF += spec.accel * powerCurve * leanPowerCut * (car.inGutter ? 1.05 : 1.0);
       }
       if (brakeInput > 0) {
-        if (vForward > 18) { accelF -= spec.brakePower; car.braking = true; }
+        const wetBrakeScale = 1 - wetness * 0.07;
+        if (vForward > 18) { accelF -= spec.brakePower * wetBrakeScale; car.braking = true; }
         else accelF -= 240;
       }
       if (handbrake) {
@@ -2043,12 +2078,13 @@ function getCarGhostStorageKey(courseId, carKey) {
       car.braking = false; car.handbraking = handbrake;
       if (throttleInput > 0) {
         const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : 0.56);
-        const rallyWetBoost = (spec.isRally && wetness > 0.1) ? 1.05 : 1.0;
+        const rallyWetBoost = spec.isRally ? (1.0 + 0.05 * wetness) : 1.0;
         accelF += spec.accel * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0) * rallyWetBoost;
       }
       if (brakeInput > 0) {
+        const wetBrakeScale = 1 - wetness * (spec.isRally ? 0.03 : 0.07);
         if (vForward > 18) {
-          accelF -= spec.brakePower * (spec.isF1 ? (1 + (vForward / maxSpeed) * 0.55) : 1.0);
+          accelF -= spec.brakePower * wetBrakeScale * (spec.isF1 ? (1 + (vForward / maxSpeed) * 0.55) : 1.0);
           car.braking = true;
         } else accelF -= 280;
       }
@@ -2242,7 +2278,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (car.prevRearL && tickCount % 2 === 0) {
         const dSqL = (rlx - car.prevRearL.x) ** 2 + (rly - car.prevRearL.y) ** 2;
         if (dSqL < 3600) {
-          const skidAlpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0)) * (isWetSurface ? 0.55 : 1.0);
+          const skidAlpha = Math.min(0.68, 0.20 + absSlipNow * 0.58 + (handbrake ? 0.15 : 0)) * (1.0 - 0.45 * wetness);
           addSkidSegment(car.prevRearL.x, car.prevRearL.y, rlx, rly, skidAlpha);
           if (!spec.isBike && car.prevRearR) {
             addSkidSegment(car.prevRearR.x, car.prevRearR.y, rrx, rry, skidAlpha);
@@ -2263,7 +2299,7 @@ function getCarGhostStorageKey(courseId, carKey) {
             vx: -car.vx * 0.08 + (Math.random() - 0.5) * 26, vy: -car.vy * 0.08 + (Math.random() - 0.5) * 26,
             r: 4 + Math.random() * 3, grow: 18 + absSlipNow * 18,
             alpha: Math.min(0.42, 0.16 + absSlipNow * 0.28),
-            life: 0.46 + Math.random() * 0.22, maxLife: 0.68, wet: isWetSurface
+            life: 0.46 + Math.random() * 0.22, maxLife: 0.68, wet: wetness
           });
         }
       }
@@ -2859,17 +2895,18 @@ function getCarGhostStorageKey(courseId, carKey) {
     const low = gfxQuality === 'LOW';
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const wetTint = rainLevel > 0.35;
-    const beamAlpha = Math.min(0.48, (wetTint ? 0.36 : 0.30) * headlightScale);
+    const wetMix = Math.max(0, Math.min(1, rainLevel));
+    const beamR = Math.round(255 - 35 * wetMix);
+    const beamG = 244;
+    const beamB = Math.round(210 + 45 * wetMix);
+    const beamAlpha = Math.min(0.48, (0.30 + 0.06 * wetMix) * headlightScale);
     if (low) {
-      ctx.fillStyle = wetTint
-        ? `rgba(220, 244, 255, ${(beamAlpha * 0.38).toFixed(3)})`
-        : `rgba(255, 244, 210, ${(beamAlpha * 0.38).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${beamR}, ${beamG}, ${beamB}, ${(beamAlpha * 0.38).toFixed(3)})`;
       ctx.beginPath(); ctx.moveTo(20, -8); ctx.lineTo(250, -56); ctx.lineTo(250, 56); ctx.lineTo(20, 8); ctx.closePath(); ctx.fill();
     } else {
       const beamGrad = ctx.createLinearGradient(18, 0, 260, 0);
-      beamGrad.addColorStop(0, wetTint ? `rgba(220, 244, 255, ${beamAlpha})` : `rgba(255, 244, 210, ${beamAlpha})`);
-      beamGrad.addColorStop(1, 'rgba(255, 244, 210, 0)');
+      beamGrad.addColorStop(0, `rgba(${beamR}, ${beamG}, ${beamB}, ${beamAlpha.toFixed(3)})`);
+      beamGrad.addColorStop(1, `rgba(${beamR}, ${beamG}, ${beamB}, 0)`);
       ctx.fillStyle = beamGrad;
       for (const yOff of [-7, 7]) {
         ctx.beginPath(); ctx.moveTo(20, yOff); ctx.lineTo(260, yOff - 46); ctx.lineTo(260, yOff + 46); ctx.closePath(); ctx.fill();
@@ -2988,7 +3025,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       ? getActiveAtmosphere(mode, rFrame.sectorProgress, replayOverride.weather === 'RAIN')
       : getActiveAtmosphere();
     const rainLevel = atmo.rainIntensity;
-    const wetRender = rainLevel > 0.35;
+    const wetLevel = Number.isFinite(atmo.surfaceWetness)
+      ? atmo.surfaceWetness
+      : Math.max(0, Math.min(1, (1 - atmo.gripFactor) / 0.22));
 
     ctx.fillStyle = atmo.skyColor;
     ctx.fillRect(0, 0, w, h);
@@ -3033,7 +3072,14 @@ function getCarGhostStorageKey(courseId, carKey) {
         const n = nodes[i]; ctx.lineTo(n.x + n.nx * (n.halfWidth + 24), n.y + n.ny * (n.halfWidth + 24));
       }
       ctx.closePath();
-      ctx.fillStyle = isGPCourse ? (wetRender ? '#0a1410' : '#0f1b15') : atmo.shoulderColor;
+      if (isGPCourse) {
+        const sr = Math.round(15 - 5 * wetLevel);
+        const sg = Math.round(27 - 7 * wetLevel);
+        const sb = Math.round(21 - 5 * wetLevel);
+        ctx.fillStyle = `rgb(${sr}, ${sg}, ${sb})`;
+      } else {
+        ctx.fillStyle = atmo.shoulderColor;
+      }
       ctx.fill();
 
       // Asphalt
@@ -3048,6 +3094,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.closePath();
       ctx.fillStyle = atmo.asphaltColor;
       ctx.fill();
+      if (wetLevel > 0.02) {
+        ctx.fillStyle = `rgba(95, 148, 205, ${(wetLevel * 0.055).toFixed(3)})`;
+        ctx.fill();
+      }
 
       // Centerline or FIA White Track Limits
       if (isGPCourse) {
@@ -3062,7 +3112,10 @@ function getCarGhostStorageKey(courseId, carKey) {
           ctx.stroke();
         }
       } else {
-        ctx.strokeStyle = wetRender ? 'rgba(225, 165, 52, 0.42)' : 'rgba(225, 158, 42, 0.52)';
+        const lineG = Math.round(158 + 7 * wetLevel);
+        const lineB = Math.round(42 + 10 * wetLevel);
+        const lineA = (0.52 - 0.10 * wetLevel).toFixed(3);
+        ctx.strokeStyle = `rgba(225, ${lineG}, ${lineB}, ${lineA})`;
         ctx.lineWidth = 3;
         ctx.beginPath();
         for (let i = iStart; i < iEnd; i++) {
@@ -3277,10 +3330,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
 
     if (!isReplay) {
-      // Smoke
+      // Smoke / Wet Spray (smoothly blends dry tire smoke into rain spray)
       for (const p of smokeParticles) {
         const t = Math.max(0, p.life / p.maxLife);
-        ctx.fillStyle = p.wet ? `rgba(170, 210, 245, ${p.alpha * t * 0.85})` : `rgba(215, 226, 240, ${p.alpha * t})`;
+        const wMix = typeof p.wet === 'number' ? p.wet : (p.wet ? 1 : 0);
+        const pr = Math.round(215 - 45 * wMix);
+        const pg = Math.round(226 - 16 * wMix);
+        const pb = Math.round(240 + 5 * wMix);
+        const pa = p.alpha * t * (1 - 0.15 * wMix);
+        ctx.fillStyle = `rgba(${pr}, ${pg}, ${pb}, ${pa.toFixed(3)})`;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
       }
 
@@ -3320,19 +3378,18 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Streetlamps (pre-baked offscreen glow sprites stamped with drawImage)
+    // Streetlamps (pre-baked offscreen glow sprites smoothly crossfaded with wetLevel)
     if (atmo.lampIntensity > 0.05) {
       const lampCullX = (w * 0.5) / interpZoom + 240;
       const lampCullY = (h * 0.5) / interpZoom + 240;
-      const lampSprite = isGPCourse
-        ? (wetRender ? LAMP_SPRITES.gpWet : LAMP_SPRITES.gpDry)
-        : (wetRender ? LAMP_SPRITES.tougeWet : LAMP_SPRITES.tougeDry);
-      const radius = wetRender ? 205 : 175;
+      const dryLamp = isGPCourse ? LAMP_SPRITES.gpDry : LAMP_SPRITES.tougeDry;
+      const wetLamp = isGPCourse ? LAMP_SPRITES.gpWet : LAMP_SPRITES.tougeWet;
+      const radius = 175 + 30 * wetLevel;
       const diam = radius * 2;
+      const baseAlpha = Math.min(1, atmo.lampIntensity);
       const bulbColor = isGPCourse ? '#e6f4ff' : '#ffd28a';
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = Math.min(1, atmo.lampIntensity);
       for (let i = iStart; i <= iEnd; i++) {
         const n = nodes[i];
         if (!n.hasLamp) continue;
@@ -3341,10 +3398,19 @@ function getCarGhostStorageKey(courseId, carKey) {
         if (Math.abs(poolX - interpCamX) > lampCullX || Math.abs(poolY - interpCamY) > lampCullY) continue;
         const poleX = n.x + n.nx * side * (n.halfWidth + 10), poleY = n.y + n.ny * side * (n.halfWidth + 10);
         if (!isLowGfx) {
-          ctx.drawImage(lampSprite, poolX - radius, poolY - radius, diam, diam);
+          if (wetLevel < 0.96) {
+            ctx.globalAlpha = baseAlpha * (1 - wetLevel);
+            ctx.drawImage(dryLamp, poolX - radius, poolY - radius, diam, diam);
+          }
+          if (wetLevel > 0.04) {
+            ctx.globalAlpha = baseAlpha * wetLevel;
+            ctx.drawImage(wetLamp, poolX - radius, poolY - radius, diam, diam);
+          }
         } else {
-          ctx.drawImage(lampSprite, poolX - radius * 0.72, poolY - radius * 0.72, diam * 0.72, diam * 0.72);
+          ctx.globalAlpha = baseAlpha;
+          ctx.drawImage(wetLevel > 0.5 ? wetLamp : dryLamp, poolX - radius * 0.72, poolY - radius * 0.72, diam * 0.72, diam * 0.72);
         }
+        ctx.globalAlpha = baseAlpha;
         ctx.fillStyle = bulbColor;
         ctx.beginPath(); ctx.arc(poleX, poleY, 4.5, 0, Math.PI * 2); ctx.fill();
       }
@@ -3389,20 +3455,26 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.restore();
     }
 
-    // Rain Overlay (intensity-scaled for both Time-Attack Rain & Unlimited Dynamic Cycle)
-    if (rainLevel > 0.04) {
-      ctx.save();
-      ctx.strokeStyle = `rgba(185, 220, 255, ${(0.24 * Math.min(1, rainLevel)).toFixed(3)})`;
-      ctx.lineWidth = 1.2;
+    // Rain Overlay (progressive drizzle -> downpour scaling with no sudden pop-in)
+    if (rainLevel > 0.005) {
+      const clampedRain = Math.min(1, rainLevel);
       const baseDrops = isLowGfx ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
-      const dropLimit = Math.max(10, Math.round(baseDrops * Math.min(1, rainLevel)));
-      ctx.beginPath();
-      for (let i = 0; i < dropLimit; i++) {
-        const r = rainDrops[i];
-        ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - r.len * 0.24, r.y + r.len);
+      const dropLimit = Math.round(baseDrops * Math.pow(clampedRain, 1.45));
+      if (dropLimit > 0) {
+        const lenScale = 0.45 + 0.55 * clampedRain;
+        const rainAlpha = 0.25 * Math.pow(clampedRain, 0.85);
+        ctx.save();
+        ctx.strokeStyle = `rgba(185, 220, 255, ${rainAlpha.toFixed(3)})`;
+        ctx.lineWidth = 0.85 + 0.4 * clampedRain;
+        ctx.beginPath();
+        for (let i = 0; i < dropLimit; i++) {
+          const r = rainDrops[i];
+          const segLen = r.len * lenScale;
+          ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - segLen * 0.24, r.y + segLen);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.restore();
     }
   }
 
@@ -3529,6 +3601,14 @@ function getCarGhostStorageKey(courseId, carKey) {
         hudCache.deltaShow = 'none';
         dom.deltaRow.style.display = 'none';
       }
+      const taAtmo = getActiveAtmosphere();
+      if (dom.btnWeatherHud) {
+        if (hudCache.weatherHud !== taAtmo.label) {
+          hudCache.weatherHud = taAtmo.label;
+          dom.btnWeatherHud.textContent = taAtmo.label;
+        }
+        dom.btnWeatherHud.classList.toggle('rain-on', taAtmo.rainIntensity > 0.2 || taAtmo.surfaceWetness > 0.35);
+      }
     } else {
       const cleared = Math.max(0, scoreState.sectorsCleared - 1);
       const nextPrimary = `${cleared} (${(scoreState.distanceMeters / 1000).toFixed(1)}KM)`;
@@ -3555,9 +3635,12 @@ function getCarGhostStorageKey(courseId, carKey) {
         else if (atmo.phaseId === 'FOG') dom.hudAtmosphere.classList.add('atmo-fog');
         else if (atmo.phaseId === 'DUSK' || atmo.phaseId === 'DAWN') dom.hudAtmosphere.classList.add('atmo-warm');
       }
-      if (dom.btnWeatherHud && hudCache.weatherHud !== atmo.label) {
-        hudCache.weatherHud = atmo.label;
-        dom.btnWeatherHud.textContent = atmo.label;
+      if (dom.btnWeatherHud) {
+        if (hudCache.weatherHud !== atmo.label) {
+          hudCache.weatherHud = atmo.label;
+          dom.btnWeatherHud.textContent = atmo.label;
+        }
+        dom.btnWeatherHud.classList.toggle('rain-on', atmo.rainIntensity > 0.2 || atmo.surfaceWetness > 0.35);
       }
     }
 
@@ -3679,9 +3762,10 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     // Advance rain streaks smoothly during slow-mo replays when wet
     const atmo = getActiveAtmosphere(replayData.mode, frameObj.sectorProgress, replayData.weather === 'RAIN');
-    if (dt > 0 && atmo.rainIntensity > 0.04) {
+    if (dt > 0 && atmo.rainIntensity > 0.005) {
       const w = viewW, h = viewH;
-      const rainDt = dt * (replayState.playing ? replayState.speed : 0.15);
+      const spdScale = 0.65 + 0.35 * Math.min(1, atmo.rainIntensity);
+      const rainDt = dt * (replayState.playing ? replayState.speed : 0.15) * spdScale;
       const dropLimit = gfxQuality === 'LOW' ? Math.floor(rainDrops.length * 0.5) : rainDrops.length;
       for (let i = 0; i < dropLimit; i++) {
         const r = rainDrops[i];

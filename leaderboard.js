@@ -630,6 +630,11 @@ function lerpRgba(c0, c1, t) {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
+function clamp01(v) {
+  if (!Number.isFinite(v)) return 0;
+  return v <= 0 ? 0 : (v >= 1 ? 1 : v);
+}
+
 export function computeUnlimitedAtmosphere(sectorProgress = 0, sectorsPerPhase = 3) {
   const safeProg = Number.isFinite(sectorProgress) && sectorProgress > 0 ? sectorProgress : 0;
   const phaseFloat = safeProg / Math.max(1, sectorsPerPhase);
@@ -638,14 +643,27 @@ export function computeUnlimitedAtmosphere(sectorProgress = 0, sectorsPerPhase =
   const nextIdx = (baseIdx + 1) % count;
   const localFrac = phaseFloat - Math.floor(phaseFloat);
 
-  // Hold steady for the first 55% of each phase, then smoothstep blend over final 45%
-  const blendStart = 0.55;
+  // Hold steady for the first 30% of each phase, then smoothly blend across the remaining 70%
+  const blendStart = 0.30;
   const rawT = localFrac <= blendStart ? 0 : (localFrac - blendStart) / (1 - blendStart);
   const t = rawT * rawT * (3 - 2 * rawT);
 
   const p0 = UNLIMITED_PHASES[baseIdx];
   const p1 = UNLIMITED_PHASES[nextIdx];
-  const active = t >= 0.55 ? p1 : p0;
+  const active = t >= 0.58 ? p1 : p0;
+
+  // Rain builds gently from subtle drizzle instead of appearing abruptly;
+  // road traction saturates slightly behind initial rainfall and dries out progressively.
+  const rainT = p1.rainIntensity > p0.rainIntensity
+    ? Math.pow(t, 1.85)
+    : (p1.rainIntensity < p0.rainIntensity ? Math.pow(t, 0.85) : t);
+  const gripT = p1.gripFactor < p0.gripFactor
+    ? Math.pow(t, 2.2)
+    : (p1.gripFactor > p0.gripFactor ? Math.pow(t, 1.35) : t);
+
+  const rainIntensity = lerpNum(p0.rainIntensity, p1.rainIntensity, rainT);
+  const gripFactor = lerpNum(p0.gripFactor, p1.gripFactor, gripT);
+  const surfaceWetness = clamp01((1 - gripFactor) / 0.22);
 
   return {
     phaseId: active.id,
@@ -653,18 +671,94 @@ export function computeUnlimitedAtmosphere(sectorProgress = 0, sectorsPerPhase =
     blend: t,
     skyColor: lerpRgb(p0.sky, p1.sky, t),
     shoulderColor: lerpRgb(p0.shoulder, p1.shoulder, t),
-    asphaltColor: lerpRgb(p0.asphalt, p1.asphalt, t),
+    asphaltColor: lerpRgb(p0.asphalt, p1.asphalt, gripT),
     ambientWashColor: lerpRgba(p0.ambientWash, p1.ambientWash, t),
     fogRgb: [
       Math.round(lerpNum(p0.fogColor[0], p1.fogColor[0], t)),
       Math.round(lerpNum(p0.fogColor[1], p1.fogColor[1], t)),
       Math.round(lerpNum(p0.fogColor[2], p1.fogColor[2], t))
     ],
-    rainIntensity: lerpNum(p0.rainIntensity, p1.rainIntensity, t),
+    rainIntensity,
     fogDensity: lerpNum(p0.fogDensity, p1.fogDensity, t),
     lampIntensity: lerpNum(p0.lampIntensity, p1.lampIntensity, t),
     headlightIntensity: lerpNum(p0.headlightIntensity, p1.headlightIntensity, t),
-    gripFactor: lerpNum(p0.gripFactor, p1.gripFactor, t)
+    gripFactor,
+    surfaceWetness
+  };
+}
+
+export function computeTimeAttackAtmosphere(rainBlend = 0, surfaceWetness = rainBlend) {
+  const r = clamp01(rainBlend);
+  const w = clamp01(surfaceWetness);
+  const skyT = Math.pow(r, 0.78);
+  const rainIntensity = Math.pow(r, 1.65);
+  const gripFactor = 1.0 - 0.22 * w;
+  const washAlpha = Math.round(0.08 * skyT * 1000) / 1000;
+
+  let label = 'Dry';
+  if (r >= 0.72) label = 'Rain';
+  else if (r > 0.04 && r >= w - 0.02) label = 'Drizzle';
+  else if (w > 0.08) label = 'Damp';
+
+  return {
+    phaseId: r >= 0.5 ? 'RAIN' : 'NIGHT',
+    label,
+    blend: r,
+    skyColor: lerpRgb([11, 15, 23], [6, 10, 18], skyT),
+    shoulderColor: lerpRgb([12, 19, 29], [8, 14, 23], skyT),
+    asphaltColor: lerpRgb([29, 34, 44], [19, 25, 36], w),
+    ambientWashColor: washAlpha > 0 ? `rgba(30, 82, 135, ${washAlpha})` : null,
+    fogRgb: [
+      Math.round(lerpNum(14, 16, skyT)),
+      Math.round(lerpNum(20, 28, skyT)),
+      Math.round(lerpNum(32, 46, skyT))
+    ],
+    rainIntensity,
+    fogDensity: Math.round(0.08 * skyT * 1000) / 1000,
+    lampIntensity: lerpNum(1.0, 1.12, skyT),
+    headlightIntensity: lerpNum(1.0, 1.12, skyT),
+    gripFactor,
+    surfaceWetness: w
+  };
+}
+
+export function stepWeatherDynamics(state, { targetRain = 0, targetWetness = null, dt = 0 } = {}) {
+  const curRain = clamp01(state ? state.rainLevel : 0);
+  const curWet = clamp01(state ? state.surfaceWetness : curRain);
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0;
+  const dstRain = clamp01(targetRain);
+
+  let nextRain = curRain;
+  if (safeDt > 0) {
+    if (dstRain > curRain) {
+      // Dry -> Rain builds gradually over ~8.5 seconds so rain never appears abruptly
+      nextRain = Math.min(dstRain, curRain + (safeDt / 8.5));
+    } else if (dstRain < curRain) {
+      // Rain -> Dry clears smoothly over ~6.5 seconds
+      nextRain = Math.max(dstRain, curRain - (safeDt / 6.5));
+    }
+  }
+
+  const desiredWet = targetWetness !== null && targetWetness !== undefined
+    ? clamp01(targetWetness)
+    : Math.pow(nextRain, 1.25);
+
+  let nextWet = curWet;
+  if (safeDt > 0) {
+    if (desiredWet > curWet) {
+      // Asphalt saturates progressively: slow during light drizzle, faster under heavy rain
+      const wetRate = 0.025 + 0.105 * Math.max(nextRain, desiredWet);
+      nextWet = Math.min(desiredWet, curWet + wetRate * safeDt);
+    } else if (desiredWet < curWet) {
+      // Asphalt dries out gradually after rain eases off
+      nextWet = Math.max(desiredWet, curWet - 0.085 * safeDt);
+    }
+  }
+
+  return {
+    rainLevel: nextRain,
+    surfaceWetness: nextWet,
+    gripFactor: 1.0 - 0.22 * nextWet
   };
 }
 

@@ -24,6 +24,8 @@ import {
   validateCourseGhostPayload,
   UNLIMITED_PHASES,
   computeUnlimitedAtmosphere,
+  computeTimeAttackAtmosphere,
+  stepWeatherDynamics,
   KEY_BITS,
   packKeyMask,
   unpackKeyMask,
@@ -347,10 +349,50 @@ test('Unlimited Shuffle dynamic atmosphere smoothly cycles through Dusk, Night, 
   assert.equal(dawn.phaseId, 'DAWN');
   assert.equal(wrapDusk.phaseId, 'DUSK');
 
-  // Mid-transition between Night and Rain blends smoothly
+  // Mid-transition between Night and Rain blends smoothly with rain easing in and traction lagging behind
+  const earlyWet = computeUnlimitedAtmosphere(4.6, 3);
   const transition = computeUnlimitedAtmosphere(5.4, 3);
+  assert.ok(earlyWet.blend > 0 && earlyWet.rainIntensity > 0 && earlyWet.rainIntensity < 0.25);
+  assert.ok(earlyWet.surfaceWetness < earlyWet.rainIntensity, 'traction loss should start gentler than initial rainfall');
   assert.ok(transition.blend > 0 && transition.blend < 1);
-  assert.ok(transition.rainIntensity > 0 && transition.rainIntensity < 1);
+  assert.ok(transition.rainIntensity > earlyWet.rainIntensity && transition.rainIntensity < 1);
+  assert.ok(transition.gripFactor < earlyWet.gripFactor && transition.gripFactor > 0.78);
+});
+
+test('Dry-to-rain weather dynamics ramp rainfall and lose traction gradually rather than snapping', () => {
+  let state = { rainLevel: 0, surfaceWetness: 0, gripFactor: 1.0 };
+
+  // Step 1 second into rain: light drizzle only, almost full dry traction still intact
+  for (let i = 0; i < 60; i++) {
+    state = stepWeatherDynamics(state, { targetRain: 1, dt: 1 / 60 });
+  }
+  const atmo1s = computeTimeAttackAtmosphere(state.rainLevel, state.surfaceWetness);
+  assert.ok(state.rainLevel > 0.05 && state.rainLevel < 0.2, `1s rainLevel=${state.rainLevel}`);
+  assert.ok(atmo1s.rainIntensity > 0 && atmo1s.rainIntensity < 0.08, `1s visual drizzle should be subtle (${atmo1s.rainIntensity})`);
+  assert.ok(state.gripFactor > 0.985 && state.gripFactor < 1.0, `1s grip should barely drop yet (${state.gripFactor})`);
+  assert.equal(atmo1s.label, 'Drizzle');
+
+  // Step to 4.5 seconds total: moderate rain, noticeable but partial traction loss
+  for (let i = 0; i < 210; i++) {
+    state = stepWeatherDynamics(state, { targetRain: 1, dt: 1 / 60 });
+  }
+  const grip4_5s = state.gripFactor;
+  assert.ok(grip4_5s > 0.85 && grip4_5s < 0.98, `4.5s grip should be mid-transition (${grip4_5s})`);
+
+  // Step to 16 seconds total: reaches full rain and full wet traction loss (0.78)
+  for (let i = 0; i < 690; i++) {
+    state = stepWeatherDynamics(state, { targetRain: 1, dt: 1 / 60 });
+  }
+  assert.equal(state.rainLevel, 1);
+  assert.ok(Math.abs(state.gripFactor - 0.78) < 0.005, `soaked grip should settle at 0.78 (${state.gripFactor})`);
+  assert.equal(computeTimeAttackAtmosphere(state.rainLevel, state.surfaceWetness).label, 'Rain');
+
+  // Switching back to dry clears skies and dries asphalt progressively (no instant dry snap)
+  for (let i = 0; i < 120; i++) {
+    state = stepWeatherDynamics(state, { targetRain: 0, dt: 1 / 60 });
+  }
+  assert.ok(state.rainLevel > 0.5 && state.rainLevel < 0.85, `2s drying rainLevel=${state.rainLevel}`);
+  assert.ok(state.gripFactor > 0.78 && state.gripFactor < 0.86, `2s drying grip=${state.gripFactor}`);
 });
 
 test('Instant Replay sampler and TV Zoom / Chase camera director interpolate smoothly', () => {
