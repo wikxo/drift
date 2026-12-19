@@ -10,7 +10,10 @@ import {
   formatDailyDateLabel,
   TougeAudio,
   TrackBuilder,
-  getCourse
+  getCourse,
+  appendUnlimitedSceneryChunk,
+  pruneSceneryBeforeNodeId,
+  evaluateAmbientTraffic
 } from './track.js';
 import {
   LEGACY_LEADERBOARD_KEY,
@@ -642,6 +645,8 @@ function getCarGhostStorageKey(courseId, carKey) {
   let activeNodes = activeCourse.nodes;
   let unlimNextSectorId = 1;
   let unlimBag = [];
+  let unlimScenery = null;
+  let unlimSceneryCursor = 0;
 
   const MAX_SKIDS_HIGH = 1200;
   const MAX_SKIDS_LOW = 360;
@@ -715,10 +720,24 @@ function getCarGhostStorageKey(courseId, carKey) {
       const sharpness = Math.min(1.34, 1.0 + tier * 0.065);
       unlimBuilder.appendModularSector(drawFromSectorBag(), secId, targetHW, sharpness);
     }
+    const maxSceneryIdx = unlimBuilder.nodes.length - 6;
+    if (maxSceneryIdx > unlimSceneryCursor + 18) {
+      unlimScenery = appendUnlimitedSceneryChunk(
+        unlimScenery,
+        unlimBuilder.nodes,
+        Math.max(4, unlimSceneryCursor),
+        maxSceneryIdx
+      );
+      unlimSceneryCursor = maxSceneryIdx;
+    }
     if (car.nearestArrayIdx > 760) {
       const pruneCount = car.nearestArrayIdx - 680;
       unlimBuilder.nodes.splice(0, pruneCount);
       car.nearestArrayIdx -= pruneCount;
+      unlimSceneryCursor = Math.max(0, unlimSceneryCursor - pruneCount);
+      if (unlimScenery && unlimBuilder.nodes.length > 0) {
+        pruneSceneryBeforeNodeId(unlimScenery, unlimBuilder.nodes[0].id);
+      }
       for (let i = 0; i < replayRec.length; i++) {
         replayRec[i].nodeIdx = Math.max(0, replayRec[i].nodeIdx - pruneCount);
       }
@@ -1943,6 +1962,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayData = {
       frames,
       nodes: timed ? activeCourse.nodes : activeNodes.slice(),
+      scenery: timed
+        ? activeCourse.scenery
+        : (unlimScenery
+          ? {
+            category: unlimScenery.category,
+            parallelPaths: unlimScenery.parallelPaths.slice(),
+            landmarks: unlimScenery.landmarks.slice()
+          }
+          : null),
       mode: gameMode,
       courseKey: activeCid,
       carKey: selectedCarKey,
@@ -2115,6 +2143,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       unlimBuilder.reset(116, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
       unlimNextSectorId = 1;
       unlimBag = [];
+      unlimScenery = null;
+      unlimSceneryCursor = 0;
       unlimBuilder.appendSegment(440 + extraRearNodes * NODE_STEP, 0, 0, 'LAUNCH CHUTE', 116, true);
       const startIdx = 10 + extraRearNodes;
       unlimBuilder.nodes[startIdx - 5].marker = 'START_BARRICADE';
@@ -3690,6 +3720,620 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
+  const AMBIENT_CAR_COLORS = ['#64748b', '#94a3b8', '#7f555b', '#4d657c', '#8b8577'];
+  const PIT_CAR_COLORS = ['#c2410c', '#2563eb', '#0f766e', '#b91c1c', '#cbd5e1'];
+
+  function drawParkedMiniCar(x, y, angle, color, dimmedLights = false) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    // Soft ground contact shadow
+    ctx.fillStyle = 'rgba(2, 6, 12, 0.55)';
+    ctx.fillRect(-13.5, -7.2, 27, 14.4);
+    // Body shell
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(-12.5, -6.2, 25, 12.4, 2.8);
+    ctx.fill();
+    // Cabin glass
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(-5.5, -4.6, 11.5, 9.2, 1.8);
+    ctx.fill();
+    // Subtle roof panel
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
+    ctx.fillRect(-3.8, -3.5, 6.2, 7);
+    if (dimmedLights) {
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.45)';
+      ctx.fillRect(11.4, -4.8, 1.4, 2.2);
+      ctx.fillRect(11.4, 2.6, 1.4, 2.2);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+      ctx.fillRect(-12.6, -4.8, 1.2, 2.2);
+      ctx.fillRect(-12.6, 2.6, 1.2, 2.2);
+    }
+    ctx.restore();
+  }
+
+  function drawAmbientMovingCar(v, headlightFactor, timeSec) {
+    ctx.save();
+    ctx.globalAlpha = v.alpha;
+    ctx.translate(v.x, v.y);
+    ctx.rotate(v.angle);
+
+    // Subtle low-alpha oncoming headlight beam (capped so it never overpowers player headlights)
+    if (headlightFactor > 0.12) {
+      const beamLen = v.isPit ? 46 : 72;
+      const beamSpread = v.isPit ? 14 : 21;
+      const beamAlpha = (v.isPit ? 0.11 : 0.17) * headlightFactor;
+      const grad = ctx.createLinearGradient(12, 0, 12 + beamLen, 0);
+      grad.addColorStop(0, `rgba(254, 243, 199, ${beamAlpha.toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(254, 243, 199, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(12, -5.2);
+      ctx.lineTo(12 + beamLen, -beamSpread);
+      ctx.lineTo(12 + beamLen, beamSpread);
+      ctx.lineTo(12, 5.2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Contact shadow
+    ctx.fillStyle = 'rgba(2, 6, 14, 0.58)';
+    ctx.fillRect(-14.5, -7.8, 29, 15.6);
+
+    // Body silhouette
+    const palette = v.isPit ? PIT_CAR_COLORS : AMBIENT_CAR_COLORS;
+    ctx.fillStyle = palette[v.colorIdx % palette.length];
+    ctx.beginPath();
+    ctx.roundRect(-13.5, -6.5, 27, 13, 3);
+    ctx.fill();
+
+    // Windshield & cabin
+    ctx.fillStyle = '#0c1322';
+    ctx.beginPath();
+    ctx.roundRect(-5.5, -4.8, 12, 9.6, 1.8);
+    ctx.fill();
+
+    // Roof highlight (or subtle amber safety light bar in GP pit lane)
+    if (v.isPit) {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-2.5, -3.8, 4.5, 7.6);
+      const pulse = 0.55 + 0.45 * Math.sin(timeSec * 8 + v.colorIdx);
+      ctx.fillStyle = `rgba(245, 158, 11, ${(0.5 + 0.4 * pulse).toFixed(2)})`;
+      ctx.fillRect(-1.2, -4.2, 2.2, 8.4);
+    } else {
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+      ctx.fillRect(-3.8, -3.5, 6.2, 7);
+    }
+
+    // Headlight & crimson taillight lenses
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(12.0, -5.2, 1.8, 2.5);
+    ctx.fillRect(12.0, 2.7, 1.8, 2.5);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-13.7, -5.2, 1.6, 2.6);
+    ctx.fillRect(-13.7, 2.6, 1.6, 2.6);
+    ctx.restore();
+  }
+
+  function renderParallelPathsAndTraffic(scenery, camX, camY, cullX, cullY, timeSec, atmo, isLowGfx) {
+    if (!scenery || !scenery.parallelPaths || scenery.parallelPaths.length === 0) return;
+    const headFactor = Math.max(0.25, Math.min(1, atmo.headlightIntensity || 0.85));
+
+    for (let p = 0; p < scenery.parallelPaths.length; p++) {
+      const path = scenery.parallelPaths[p];
+      const pad = path.halfWidth + 40;
+      if (
+        path.maxX + pad < camX - cullX
+        || path.minX - pad > camX + cullX
+        || path.maxY + pad < camY - cullY
+        || path.minY - pad > camY + cullY
+      ) {
+        continue;
+      }
+      const pts = path.points;
+      const hw = path.halfWidth;
+      const isPit = path.kind === 'GP_PIT_LANE';
+
+      if (isPit) {
+        // 1. GP Pit Apron & Asphalt
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const px = pt.x - pt.nx * (hw + 9), py = pt.y - pt.ny * (hw + 9);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          const pt = pts[i];
+          ctx.lineTo(pt.x + pt.nx * (hw + 9), pt.y + pt.ny * (hw + 9));
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#0e1520';
+        ctx.fill();
+
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const px = pt.x - pt.nx * hw, py = pt.y - pt.ny * hw;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          const pt = pts[i];
+          ctx.lineTo(pt.x + pt.nx * hw, pt.y + pt.ny * hw);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#151e2d';
+        ctx.fill();
+
+        // Concrete Pit Wall on track-facing side
+        const wallSign = -path.side;
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const wx = pt.x + pt.nx * wallSign * (hw + 4), wy = pt.y + pt.ny * wallSign * (hw + 4);
+          if (i === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Pit fast-lane / working-lane divider line
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.30)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const lx = pt.x + pt.nx * path.side * 4, ly = pt.y + pt.ny * path.side * 4;
+          if (i === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+        }
+        ctx.stroke();
+
+        // Painted Pit Boxes along the garage side + occasional parked GT car in pit box
+        for (let i = 3; i < pts.length - 4; i += 5) {
+          const pt = pts[i];
+          const bx = pt.x + pt.nx * path.side * (hw * 0.54);
+          const by = pt.y + pt.ny * path.side * (hw * 0.54);
+          const ang = Math.atan2(pt.ty, pt.tx);
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(ang);
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.36)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(-18, -9, 36, 18);
+          ctx.restore();
+          if (!isLowGfx && ((i + path.id) % 10 === 3)) {
+            drawParkedMiniCar(bx, by, ang, PIT_CAR_COLORS[(i + path.id) % PIT_CAR_COLORS.length], false);
+          }
+        }
+      } else {
+        // 2. Touge Recessed Mountain Valley Parallel Road
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const px = pt.x - pt.nx * (hw + 11), py = pt.y - pt.ny * (hw + 11);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          const pt = pts[i];
+          ctx.lineTo(pt.x + pt.nx * (hw + 11), pt.y + pt.ny * (hw + 11));
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#090f18';
+        ctx.fill();
+
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const px = pt.x - pt.nx * hw, py = pt.y - pt.ny * hw;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          const pt = pts[i];
+          ctx.lineTo(pt.x + pt.nx * hw, pt.y + pt.ny * hw);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#111826';
+        ctx.fill();
+
+        // Low-contrast edge borders (subtle mountain service road)
+        ctx.strokeStyle = 'rgba(118, 138, 165, 0.24)';
+        ctx.lineWidth = 1.5;
+        for (const sgn of [-1, 1]) {
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            const pt = pts[i];
+            const ex = pt.x + pt.nx * sgn * (hw - 1.5), ey = pt.y + pt.ny * sgn * (hw - 1.5);
+            if (i === 0) ctx.moveTo(ex, ey); else ctx.lineTo(ex, ey);
+          }
+          ctx.stroke();
+        }
+
+        // Faint muted dashed centerline
+        ctx.strokeStyle = 'rgba(196, 170, 114, 0.24)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 1; i < pts.length - 2; i += 2) {
+          ctx.moveTo(pts[i].x, pts[i].y);
+          ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
+        }
+        ctx.stroke();
+
+        // Soft terrain fade caps at both ends so the valley road dissolves naturally into mountain pines
+        const fadeLen = Math.min(82, path.length * 0.22);
+        const capW = hw + 16;
+        for (const isEnd of [false, true]) {
+          const pt = isEnd ? pts[pts.length - 1] : pts[0];
+          const ang = Math.atan2(pt.ty, pt.tx) + (isEnd ? Math.PI : 0);
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(ang);
+          const fadeGrad = ctx.createLinearGradient(-4, 0, fadeLen, 0);
+          fadeGrad.addColorStop(0, atmo.skyColor);
+          fadeGrad.addColorStop(0.28, atmo.skyColor);
+          fadeGrad.addColorStop(1, 'rgba(9, 14, 22, 0)');
+          ctx.fillStyle = fadeGrad;
+          ctx.fillRect(-6, -capW, fadeLen + 8, capW * 2);
+          ctx.restore();
+        }
+      }
+
+      // 3. Deterministic Ambient Traffic (skipped in Low GFX)
+      if (!isLowGfx) {
+        const traffic = evaluateAmbientTraffic(path, timeSec);
+        for (let c = 0; c < traffic.length; c++) {
+          drawAmbientMovingCar(traffic[c], headFactor, timeSec);
+        }
+      }
+    }
+  }
+
+  function renderBackgroundLandmarks(scenery, camX, camY, cullX, cullY, timeSec, atmo, isLowGfx) {
+    if (!scenery || !scenery.landmarks || scenery.landmarks.length === 0) return;
+    const lampLevel = Math.max(0.25, Math.min(1, atmo.lampIntensity || 0.85));
+
+    for (let i = 0; i < scenery.landmarks.length; i++) {
+      const lm = scenery.landmarks[i];
+      if (isLowGfx && !lm.isKeyLandmark) continue;
+      if (
+        lm.maxX < camX - cullX
+        || lm.minX > camX + cullX
+        || lm.maxY < camY - cullY
+        || lm.minY > camY + cullY
+      ) {
+        continue;
+      }
+
+      ctx.save();
+      ctx.translate(lm.x, lm.y);
+      ctx.rotate(lm.angle);
+      // Scale Y by lm.side so local -Y ALWAYS faces directly toward the active track!
+      const faceY = lm.side;
+      ctx.scale(lm.scale, lm.scale * faceY);
+
+      if (lm.kind === 'VENDING_BAY') {
+        // Recessed mountain rest-stop pull-off pad
+        ctx.fillStyle = '#131b28';
+        ctx.beginPath();
+        ctx.roundRect(-44, -26, 88, 52, 6);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Parking stall ticks
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.20)';
+        ctx.lineWidth = 1.2;
+        for (const px of [-30, -10, 10]) {
+          ctx.beginPath();
+          ctx.moveTo(px, -22);
+          ctx.lineTo(px, -4);
+          ctx.stroke();
+        }
+
+        // Vending machine shelter roof along the back edge
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.55)';
+        ctx.fillRect(-34, 8, 68, 17);
+        ctx.fillStyle = '#232f42';
+        ctx.fillRect(-32, 6, 64, 15);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-32, 6, 64, 3);
+
+        // 3 illuminated vending machine strips facing the pull-off
+        const vendColors = ['#fef3c7', '#bae6fd', '#fecaca'];
+        for (let v = 0; v < 3; v++) {
+          const vx = -24 + v * 17;
+          ctx.fillStyle = vendColors[v];
+          ctx.globalAlpha = 0.72 * lampLevel;
+          ctx.fillRect(vx, 3.5, 13, 3.2);
+          if (!isLowGfx) {
+            ctx.fillStyle = v === 1 ? 'rgba(125, 211, 252, 0.14)' : 'rgba(253, 230, 138, 0.16)';
+            ctx.globalAlpha = lampLevel;
+            ctx.fillRect(vx - 2, -6, 17, 10);
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        // 1-2 parked 90s coupes
+        drawParkedMiniCar(-20, -12, Math.PI * 0.5, '#cbd5e1', true);
+        if (lm.seed > 0.32) {
+          drawParkedMiniCar(2, -12, Math.PI * 0.5 + 0.08, '#475569', false);
+        }
+      } else if (lm.kind === 'TEA_HOUSE') {
+        // Gravel mountain apron
+        ctx.fillStyle = '#111824';
+        ctx.beginPath();
+        ctx.roundRect(-56, -34, 112, 68, 8);
+        ctx.fill();
+
+        // Soft warm porch lantern light pool facing the road
+        if (!isLowGfx) {
+          ctx.fillStyle = `rgba(251, 191, 36, ${(0.12 * lampLevel).toFixed(3)})`;
+          ctx.fillRect(-34, -22, 68, 14);
+        }
+
+        // Building shadow + dark slate Japanese hipped tiled roof
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.62)';
+        ctx.fillRect(-40, -10, 82, 42);
+        ctx.fillStyle = '#1b2434';
+        ctx.fillRect(-42, -14, 80, 40);
+
+        // Roof ridge & hip lines
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-26, 6);
+        ctx.lineTo(22, 6);
+        ctx.moveTo(-42, -14); ctx.lineTo(-26, 6);
+        ctx.moveTo(-42, 26); ctx.lineTo(-26, 6);
+        ctx.moveTo(38, -14); ctx.lineTo(22, 6);
+        ctx.moveTo(38, 26); ctx.lineTo(22, 6);
+        ctx.stroke();
+
+        // Timber eaves + warm shoji/lantern strip facing track
+        ctx.fillStyle = '#3d2f28';
+        ctx.fillRect(-38, -16.5, 72, 3.2);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.78 * lampLevel).toFixed(2)})`;
+        for (const lx of [-28, -10, 8, 26]) {
+          ctx.beginPath();
+          ctx.arc(lx, -15.5, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Parked customer car off to the side
+        if (!isLowGfx) {
+          drawParkedMiniCar(-42, -23, 0.12, '#64748b', true);
+        }
+      } else if (lm.kind === 'OVERLOOK_DECK') {
+        // Wooden scenic lookout platform
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.5)';
+        ctx.fillRect(-44, -18, 90, 40);
+        ctx.fillStyle = '#242327';
+        ctx.fillRect(-44, -20, 88, 38);
+        // Subtle timber planks
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 1;
+        for (let py = -14; py <= 14; py += 6) {
+          ctx.beginPath();
+          ctx.moveTo(-42, py);
+          ctx.lineTo(42, py);
+          ctx.stroke();
+        }
+        // Railing perimeter & warm bollards
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(-44, -20, 88, 38);
+        ctx.fillStyle = `rgba(245, 158, 11, ${(0.7 * lampLevel).toFixed(2)})`;
+        for (const bx of [-36, 0, 36]) {
+          ctx.beginPath();
+          ctx.arc(bx, -18, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (lm.kind === 'VILLAGE_HOUSE') {
+        // Two staggered hillside Japanese roofs
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.54)';
+        ctx.fillRect(-38, -22, 48, 34);
+        ctx.fillRect(6, -6, 38, 30);
+
+        ctx.fillStyle = '#182130';
+        ctx.fillRect(-40, -24, 48, 34);
+        ctx.strokeStyle = '#2c3a50';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-36, -7); ctx.lineTo(4, -7);
+        ctx.stroke();
+
+        ctx.fillStyle = '#1d2738';
+        ctx.fillRect(4, -8, 38, 30);
+        ctx.beginPath();
+        ctx.moveTo(8, 7); ctx.lineTo(38, 7);
+        ctx.stroke();
+
+        // Tiny warm window slits
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.55 * lampLevel).toFixed(2)})`;
+        ctx.fillRect(-28, -25.2, 10, 2);
+        ctx.fillRect(14, -9.2, 9, 2);
+      } else if (lm.kind === 'RADIO_TOWER') {
+        // Concrete utility base + steel lattice tower + blinking crimson aviation beacon
+        ctx.fillStyle = '#17202e';
+        ctx.fillRect(-24, -24, 48, 48);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-24, -24, 48, 48);
+
+        // Equipment box
+        ctx.fillStyle = '#253144';
+        ctx.fillRect(-20, 8, 16, 12);
+
+        // Steel lattice square + X-truss
+        ctx.strokeStyle = '#526580';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-14, -14, 28, 28);
+        ctx.beginPath();
+        ctx.moveTo(-14, -14); ctx.lineTo(14, 14);
+        ctx.moveTo(14, -14); ctx.lineTo(-14, 14);
+        ctx.stroke();
+
+        // Slow blinking red beacon
+        const blink = 0.35 + 0.65 * Math.max(0, Math.sin(timeSec * 2.6 + lm.seed * 6.28));
+        if (!isLowGfx && blink > 0.5) {
+          ctx.fillStyle = `rgba(239, 68, 68, ${(0.22 * blink).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, 14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = `rgba(248, 113, 113, ${blink.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'PARKED_CLUSTER') {
+        // Gravel mountain turnout with parked spectator cars
+        ctx.fillStyle = '#121925';
+        ctx.beginPath();
+        ctx.roundRect(-42, -20, 84, 40, 8);
+        ctx.fill();
+        drawParkedMiniCar(-22, -2, -0.35, '#94a3b8', true);
+        drawParkedMiniCar(4, 2, -0.18, '#64748b', false);
+        if (lm.seed > 0.4) {
+          drawParkedMiniCar(26, -3, -0.45, '#7f555b', true);
+        }
+      } else if (lm.kind === 'PIT_GARAGE') {
+        // Long sleek motorsport pit complex roof + illuminated garage bays facing the pit lane
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.58)';
+        ctx.fillRect(-70, -24, 144, 54);
+        ctx.fillStyle = '#1a2333';
+        ctx.fillRect(-72, -26, 144, 52);
+
+        // Metallic roof seam ribs
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1.4;
+        for (let rx = -60; rx <= 60; rx += 15) {
+          ctx.beginPath();
+          ctx.moveTo(rx, -24);
+          ctx.lineTo(rx, 24);
+          ctx.stroke();
+        }
+
+        // Rooftop HVAC units
+        ctx.fillStyle = '#283548';
+        ctx.fillRect(-46, 2, 16, 14);
+        ctx.fillRect(28, 2, 16, 14);
+
+        // 4 garage bay openings facing the pit apron (-Y)
+        for (let b = 0; b < 4; b++) {
+          const bx = -60 + b * 32;
+          ctx.fillStyle = `rgba(224, 242, 254, ${(0.55 * lampLevel).toFixed(2)})`;
+          ctx.fillRect(bx, -27.5, 22, 3.5);
+          if (!isLowGfx) {
+            ctx.fillStyle = `rgba(186, 230, 253, ${(0.12 * lampLevel).toFixed(3)})`;
+            ctx.fillRect(bx - 2, -37, 26, 10);
+          }
+        }
+      } else if (lm.kind === 'TIMING_TOWER') {
+        // Race control tower plinth + glass observation deck + timing strips
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.62)';
+        ctx.fillRect(-30, -28, 64, 62);
+        ctx.fillStyle = '#1b2638';
+        ctx.fillRect(-32, -30, 64, 60);
+        // Upper recessed observation deck
+        ctx.fillStyle = '#25354c';
+        ctx.fillRect(-24, -22, 48, 44);
+        // Track-facing glass control window strip
+        ctx.fillStyle = `rgba(56, 189, 248, ${(0.65 * lampLevel).toFixed(2)})`;
+        ctx.fillRect(-20, -23.5, 40, 3.5);
+        ctx.fillStyle = `rgba(245, 158, 11, ${(0.6 * lampLevel).toFixed(2)})`;
+        ctx.fillRect(-14, -18, 28, 2.2);
+
+        // Rooftop radar/comms mast + slow aviation pulse
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 2, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        const blink = 0.4 + 0.6 * Math.max(0, Math.sin(timeSec * 3.0 + lm.seed * 6));
+        ctx.fillStyle = `rgba(239, 68, 68, ${blink.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 2, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (lm.kind === 'GRANDSTAND') {
+        // Tiered spectator seating rows + cantilevered dark canopy roof
+        ctx.fillStyle = 'rgba(2, 6, 12, 0.58)';
+        ctx.fillRect(-74, -28, 152, 60);
+
+        // Front exposed seating tiers facing track (-Y)
+        ctx.fillStyle = '#141c2a';
+        ctx.fillRect(-76, -30, 152, 24);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 1.4;
+        for (let row = -26; row <= -10; row += 5) {
+          ctx.beginPath();
+          ctx.moveTo(-72, row);
+          ctx.lineTo(72, row);
+          ctx.stroke();
+        }
+
+        // Cantilevered canopy roof covering upper tiers
+        ctx.fillStyle = '#202b3d';
+        ctx.fillRect(-76, -8, 152, 38);
+        ctx.strokeStyle = '#384963';
+        ctx.lineWidth = 2;
+        for (let truss = -64; truss <= 64; truss += 24) {
+          ctx.beginPath();
+          ctx.moveTo(truss, -8);
+          ctx.lineTo(truss, 30);
+          ctx.stroke();
+        }
+        // Subtle warm front concourse flood strip
+        ctx.fillStyle = `rgba(253, 230, 138, ${(0.38 * lampLevel).toFixed(2)})`;
+        ctx.fillRect(-72, -9.5, 144, 2.2);
+      } else if (lm.kind === 'PADDOCK_TENT') {
+        // Paddock hospitality awnings + parked team transporter
+        ctx.fillStyle = '#121a27';
+        ctx.fillRect(-46, -24, 92, 48);
+
+        // Two pitched hospitality canopies
+        for (const tx of [-28, 6]) {
+          ctx.fillStyle = '#2a3648';
+          ctx.fillRect(tx, -20, 28, 24);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.25)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(tx, -20); ctx.lineTo(tx + 28, 4);
+          ctx.moveTo(tx + 28, -20); ctx.lineTo(tx, 4);
+          ctx.stroke();
+        }
+
+        // Team transporter semi-trailer behind awnings
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-38, 10, 62, 12);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(26, 11, 14, 10);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.45)';
+        ctx.fillRect(-36, 14.5, 56, 2);
+      } else if (lm.kind === 'MARSHAL_POST') {
+        // Concrete barrier wall + compact FIA marshal shelter
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-20, -16, 40, 5);
+        ctx.fillStyle = '#1d2a3d';
+        ctx.fillRect(-16, -9, 32, 22);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-16, -9, 32, 22);
+        // Subtle green/amber track-status light
+        ctx.fillStyle = `rgba(34, 197, 94, ${(0.72 * lampLevel).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, -11, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
   function renderWorld(alpha, replayOverride = null) {
     const w = viewW, h = viewH;
     const isLowGfx = gfxQuality === 'LOW';
@@ -3698,8 +4342,12 @@ function getCarGhostStorageKey(courseId, carKey) {
     const course = isReplay ? getCourse(replayOverride.courseKey) : activeCourse;
     const carKeyVal = isReplay ? replayOverride.carKey : selectedCarKey;
     const nodes = isReplay ? replayOverride.nodes : activeNodes;
+    const scenery = isReplay
+      ? (replayOverride.scenery || course.scenery)
+      : (isTimedMode(mode) ? course.scenery : unlimScenery);
 
     const rFrame = isReplay ? replayOverride.frame : null;
+    const ambientTimeSec = isReplay ? (rFrame.t || 0) : (performance.now() * 0.001);
     const atmo = isReplay
       ? getActiveAtmosphere(mode, rFrame.sectorProgress, replayOverride.weather === 'RAIN')
       : getActiveAtmosphere();
@@ -3733,6 +4381,13 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.translate(w * 0.5 + shakeX, h * 0.5 + shakeY);
     ctx.scale(interpZoom, interpZoom);
     ctx.translate(-interpCamX, -interpCamY);
+
+    const sceneCullX = (w * 0.5) / interpZoom + 260;
+    const sceneCullY = (h * 0.5) / interpZoom + 260;
+    if (scenery) {
+      renderParallelPathsAndTraffic(scenery, interpCamX, interpCamY, sceneCullX, sceneCullY, ambientTimeSec, atmo, isLowGfx);
+      renderBackgroundLandmarks(scenery, interpCamX, interpCamY, sceneCullX, sceneCullY, ambientTimeSec, atmo, isLowGfx);
+    }
 
     const iStart = Math.max(0, refIdx - 95);
     const iEnd = Math.min(nodes.length - 1, refIdx + 165);
@@ -4461,6 +5116,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       camY: replayState.cam.y,
       zoom: replayState.cam.zoom,
       nodes: replayData.nodes,
+      scenery: replayData.scenery || null,
       mode: replayData.mode,
       courseKey: replayData.courseKey,
       carKey: replayData.carKey,

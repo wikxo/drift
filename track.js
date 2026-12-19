@@ -453,6 +453,654 @@ export class TougeAudio {
     return { minX, maxX, minY, maxY };
   }
 
+  // ==========================================================================
+  // CLEARANCE-SAFE BACKGROUND SCENERY, PARALLEL ROADS & AMBIENT TRAFFIC
+  // ==========================================================================
+  const SCENERY_GRID_CELL = 260;
+
+  function buildNodeSpatialGrid(nodes) {
+    const cells = new Map();
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const cx = Math.floor(n.x / SCENERY_GRID_CELL);
+      const cy = Math.floor(n.y / SCENERY_GRID_CELL);
+      const key = `${cx},${cy}`;
+      let bucket = cells.get(key);
+      if (!bucket) {
+        bucket = [];
+        cells.set(key, bucket);
+      }
+      bucket.push(i);
+    }
+    return { cells, nodes };
+  }
+
+  function hasTrackClearance(grid, x, y, clearancePad, ignoreRange = null, relaxedPad = clearancePad) {
+    const cx = Math.floor(x / SCENERY_GRID_CELL);
+    const cy = Math.floor(y / SCENERY_GRID_CELL);
+    const span = Math.max(1, Math.ceil((clearancePad + 165) / SCENERY_GRID_CELL));
+    const { cells, nodes } = grid;
+    for (let gx = cx - span; gx <= cx + span; gx++) {
+      for (let gy = cy - span; gy <= cy + span; gy++) {
+        const bucket = cells.get(`${gx},${gy}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          const n = nodes[idx];
+          const isIgnored = ignoreRange && idx >= ignoreRange.min && idx <= ignoreRange.max;
+          const req = n.halfWidth + (isIgnored ? relaxedPad : clearancePad);
+          const dx = x - n.x;
+          const dy = y - n.y;
+          if (dx * dx + dy * dy < req * req) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function isClearOfParallelPaths(paths, x, y, clearancePad, skipPathId = -1) {
+    for (let p = 0; p < paths.length; p++) {
+      const path = paths[p];
+      if (path.id === skipPathId) continue;
+      const pad = clearancePad + path.halfWidth;
+      if (x < path.minX - pad || x > path.maxX + pad || y < path.minY - pad || y > path.maxY + pad) {
+        continue;
+      }
+      const pts = path.points;
+      const reqSq = pad * pad;
+      for (let i = 0; i < pts.length; i++) {
+        const dx = x - pts[i].x;
+        const dy = y - pts[i].y;
+        if (dx * dx + dy * dy < reqSq) return false;
+      }
+    }
+    return true;
+  }
+
+  function isClearOfLandmarks(landmarks, x, y, radius, gap = 24) {
+    for (let i = 0; i < landmarks.length; i++) {
+      const lm = landmarks[i];
+      const req = lm.radius + radius + gap;
+      const dx = x - lm.x;
+      const dy = y - lm.y;
+      if (dx * dx + dy * dy < req * req) return false;
+    }
+    return true;
+  }
+
+  function finalizeParallelRibbon(rawPts, meta) {
+    if (rawPts.length < 6) return null;
+    const points = [];
+    let s = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < rawPts.length; i++) {
+      const p = rawPts[i];
+      if (i > 0) {
+        s += Math.hypot(p.x - rawPts[i - 1].x, p.y - rawPts[i - 1].y);
+      }
+      const prev = rawPts[Math.max(0, i - 1)];
+      const next = rawPts[Math.min(rawPts.length - 1, i + 1)];
+      const ang = Math.atan2(next.y - prev.y, next.x - prev.x);
+      const tx = Math.cos(ang);
+      const ty = Math.sin(ang);
+      const nx = -ty;
+      const ny = tx;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+      points.push({
+        x: p.x,
+        y: p.y,
+        tx,
+        ty,
+        nx,
+        ny,
+        s,
+        nodeId: p.nodeId
+      });
+    }
+    if (s < 180) return null;
+    return {
+      ...meta,
+      points,
+      length: s,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      nodeStartId: rawPts[0].nodeId,
+      nodeEndId: rawPts[rawPts.length - 1].nodeId
+    };
+  }
+
+  function suppressOverlappingTrees(nodes, fromIdx, toIdx, parallelPaths, landmarks) {
+    const start = Math.max(0, fromIdx);
+    const end = Math.min(nodes.length - 1, toIdx);
+    for (let i = start; i <= end; i++) {
+      const n = nodes[i];
+      for (const sideKey of ['treeL', 'treeR']) {
+        const dist = n[sideKey];
+        if (!dist || dist <= 0) continue;
+        const sign = sideKey === 'treeL' ? -1 : 1;
+        const tx = n.x + n.nx * sign * dist;
+        const ty = n.y + n.ny * sign * dist;
+        let blocked = false;
+        for (let p = 0; p < parallelPaths.length; p++) {
+          const path = parallelPaths[p];
+          const pad = path.halfWidth + 36;
+          if (tx < path.minX - pad || tx > path.maxX + pad || ty < path.minY - pad || ty > path.maxY + pad) continue;
+          const padSq = pad * pad;
+          const pts = path.points;
+          for (let k = 0; k < pts.length; k++) {
+            const dx = tx - pts[k].x;
+            const dy = ty - pts[k].y;
+            if (dx * dx + dy * dy < padSq) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+        }
+        if (!blocked) {
+          for (let m = 0; m < landmarks.length; m++) {
+            const lm = landmarks[m];
+            const pad = lm.radius + 26;
+            const dx = tx - lm.x;
+            const dy = ty - lm.y;
+            if (dx * dx + dy * dy < pad * pad) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (blocked) n[sideKey] = 0;
+      }
+    }
+  }
+
+  const LANDMARK_SPECS = {
+    // Touge Mountain Pass architecture
+    VENDING_BAY:    { radius: 52, width: 88,  height: 54, isKeyLandmark: true },
+    TEA_HOUSE:      { radius: 66, width: 112, height: 74, isKeyLandmark: true },
+    OVERLOOK_DECK:  { radius: 54, width: 92,  height: 52, isKeyLandmark: true },
+    VILLAGE_HOUSE:  { radius: 56, width: 92,  height: 62, isKeyLandmark: false },
+    RADIO_TOWER:    { radius: 38, width: 52,  height: 52, isKeyLandmark: true },
+    PARKED_CLUSTER: { radius: 48, width: 84,  height: 46, isKeyLandmark: false },
+    // Grand Prix Circuit architecture
+    PIT_GARAGE:     { radius: 74, width: 144, height: 60, isKeyLandmark: true },
+    GRANDSTAND:     { radius: 76, width: 152, height: 64, isKeyLandmark: true },
+    TIMING_TOWER:   { radius: 46, width: 64,  height: 64, isKeyLandmark: true },
+    MARSHAL_POST:   { radius: 30, width: 42,  height: 36, isKeyLandmark: false },
+    PADDOCK_TENT:   { radius: 54, width: 96,  height: 58, isKeyLandmark: false }
+  };
+
+  function makeLandmark(id, kind, x, y, angle, side, scale, seed, nodeId) {
+    const spec = LANDMARK_SPECS[kind] || { radius: 48, width: 76, height: 50, isKeyLandmark: false };
+    const radius = spec.radius * scale;
+    return {
+      id,
+      kind,
+      x,
+      y,
+      angle,
+      side,
+      scale,
+      radius,
+      width: spec.width * scale,
+      height: spec.height * scale,
+      seed,
+      isKeyLandmark: spec.isKeyLandmark,
+      nodeId,
+      minX: x - radius,
+      maxX: x + radius,
+      minY: y - radius,
+      maxY: y + radius
+    };
+  }
+
+  export function buildCourseScenery(nodes, options = {}) {
+    const category = options.category === 'GP' ? 'GP' : 'TOUGE';
+    const courseId = String(options.courseId || 'TOUGE');
+    const startNodeIdx = Number.isFinite(options.startNodeIdx) ? options.startNodeIdx : 22;
+    const finishNodeIdx = Number.isFinite(options.finishNodeIdx) ? options.finishNodeIdx : Math.max(startNodeIdx + 20, nodes.length - 28);
+    const fromIdx = Math.max(4, options.fromIdx ?? 4);
+    const toIdx = Math.min(nodes.length - 6, options.toIdx ?? (nodes.length - 6));
+
+    const existingPaths = options.existingPaths || [];
+    const existingLandmarks = options.existingLandmarks || [];
+    const parallelPaths = existingPaths.slice();
+    const landmarks = existingLandmarks.slice();
+    const addedPaths = [];
+    const addedLandmarks = [];
+
+    let nextPathId = options.nextPathId || (parallelPaths.length + 1);
+    let nextLandmarkId = options.nextLandmarkId || (landmarks.length + 1);
+
+    const rng = createSeededRng(hashSeedString(`SCENERY::${courseId}::${category}::${nodes[fromIdx]?.id || 0}`));
+    const grid = buildNodeSpatialGrid(nodes);
+
+    if (category === 'GP') {
+      // 1. GP Parallel Pit Lanes (Start/Finish straight + optional finish straight complex)
+      const pitHalfWidth = 34;
+      const pitOffsetExtra = 64; // inner edge at halfWidth + 30 (6px beyond shoulder + 24px pit wall/apron)
+      const pitCandidates = [];
+
+      if (fromIdx <= startNodeIdx + 20 && toIdx >= startNodeIdx) {
+        pitCandidates.push({
+          a: Math.max(4, startNodeIdx - 12),
+          b: Math.min(nodes.length - 8, startNodeIdx + 34),
+          isStartPit: true
+        });
+      }
+      if (finishNodeIdx - startNodeIdx > 90 && fromIdx <= finishNodeIdx && toIdx >= finishNodeIdx - 34) {
+        pitCandidates.push({
+          a: Math.max(startNodeIdx + 44, finishNodeIdx - 34),
+          b: Math.min(nodes.length - 8, finishNodeIdx + 8),
+          isStartPit: false
+        });
+      }
+
+      for (const cand of pitCandidates) {
+        let bestRibbon = null;
+        let bestSide = 1;
+        for (const side of [1, -1]) {
+          const raw = [];
+          for (let i = cand.a; i <= cand.b; i++) {
+            const n = nodes[i];
+            if (Math.abs(n.kappa) > 0.0024) {
+              if (raw.length >= 12) break;
+              raw.length = 0;
+              continue;
+            }
+            const dist = n.halfWidth + pitOffsetExtra;
+            const px = n.x + n.nx * side * dist;
+            const py = n.y + n.ny * side * dist;
+            const ok = hasTrackClearance(
+              grid,
+              px,
+              py,
+              pitHalfWidth + 56,
+              { min: Math.max(0, i - 16), max: Math.min(nodes.length - 1, i + 16) },
+              pitHalfWidth + 24
+            );
+            if (!ok) {
+              if (raw.length >= 12) break;
+              raw.length = 0;
+              continue;
+            }
+            if (raw.length > 0) {
+              const prev = raw[raw.length - 1];
+              const step = Math.hypot(px - prev.x, py - prev.y);
+              if (step < 10 || step > 70) {
+                if (raw.length >= 12) break;
+                raw.length = 0;
+                continue;
+              }
+            }
+            raw.push({ x: px, y: py, nodeId: n.id, nodeIdx: i });
+          }
+          if (raw.length >= 12 && (!bestRibbon || raw.length > bestRibbon.length)) {
+            bestRibbon = raw;
+            bestSide = side;
+          }
+        }
+
+        if (bestRibbon) {
+          const ribbon = finalizeParallelRibbon(bestRibbon, {
+            id: nextPathId++,
+            kind: 'GP_PIT_LANE',
+            halfWidth: pitHalfWidth,
+            side: bestSide,
+            speed: 112 + rng() * 18,
+            vehicleCount: bestRibbon.length >= 24 ? 2 : 1,
+            seed: rng(),
+            isStartPit: cand.isStartPit
+          });
+          if (ribbon) {
+            parallelPaths.push(ribbon);
+            addedPaths.push(ribbon);
+
+            // Place Pit Garage buildings + Timing Tower hugging the outer apron of the pit lane
+            const garageSpacing = 9;
+            const midIdx = Math.floor(ribbon.points.length * 0.45);
+            for (let k = 4; k < ribbon.points.length - 4; k += garageSpacing) {
+              const pt = ribbon.points[k];
+              const isTowerSpot = cand.isStartPit && Math.abs(k - midIdx) < garageSpacing * 0.6;
+              const kind = isTowerSpot ? 'TIMING_TOWER' : 'PIT_GARAGE';
+              const spec = LANDMARK_SPECS[kind];
+              const outDist = pitHalfWidth + spec.height * 0.5 + 22;
+              const lx = pt.x + pt.nx * bestSide * outDist;
+              const ly = pt.y + pt.ny * bestSide * outDist;
+              const ang = Math.atan2(pt.ty, pt.tx);
+              if (
+                hasTrackClearance(grid, lx, ly, spec.radius + 32)
+                && isClearOfParallelPaths(parallelPaths, lx, ly, spec.radius + 10, ribbon.id)
+                && isClearOfLandmarks(landmarks, lx, ly, spec.radius, 12)
+              ) {
+                const lm = makeLandmark(nextLandmarkId++, kind, lx, ly, ang, bestSide, 1.0, rng(), pt.nodeId);
+                landmarks.push(lm);
+                addedLandmarks.push(lm);
+              }
+            }
+
+            // Place opposite-side main grandstand facing the pit lane on the start straight
+            if (cand.isStartPit && bestRibbon.length >= 14) {
+              const oppSide = -bestSide;
+              for (const frac of [0.28, 0.72]) {
+                const idx = bestRibbon[Math.floor(bestRibbon.length * frac)].nodeIdx;
+                const n = nodes[idx];
+                const spec = LANDMARK_SPECS.GRANDSTAND;
+                const dist = n.halfWidth + 104;
+                const lx = n.x + n.nx * oppSide * dist;
+                const ly = n.y + n.ny * oppSide * dist;
+                if (
+                  hasTrackClearance(grid, lx, ly, spec.radius + 26)
+                  && isClearOfParallelPaths(parallelPaths, lx, ly, spec.radius + 20)
+                  && isClearOfLandmarks(landmarks, lx, ly, spec.radius, 22)
+                ) {
+                  const lm = makeLandmark(nextLandmarkId++, 'GRANDSTAND', lx, ly, n.angle, oppSide, 1.0, rng(), n.id);
+                  landmarks.push(lm);
+                  addedLandmarks.push(lm);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 2. GP Trackside Landmarks along the rest of the circuit (Grandstands, Paddock Tents, Marshal Posts)
+      const stepStride = nodes.length > 900 ? 22 : 16;
+      for (let i = fromIdx + 8; i <= toIdx - 6; i += stepStride) {
+        const n = nodes[i];
+        const absK = Math.abs(n.kappa);
+        const preferredSide = absK > 0.0014 ? -Math.sign(n.kappa) : (rng() < 0.5 ? 1 : -1);
+        let kind;
+        if (absK > 0.0024) {
+          kind = rng() < 0.65 ? 'MARSHAL_POST' : 'GRANDSTAND';
+        } else if (absK < 0.0009) {
+          kind = rng() < 0.58 ? 'GRANDSTAND' : 'PADDOCK_TENT';
+        } else {
+          kind = rng() < 0.45 ? 'GRANDSTAND' : (rng() < 0.72 ? 'PADDOCK_TENT' : 'MARSHAL_POST');
+        }
+        const scale = kind === 'GRANDSTAND' ? (0.92 + rng() * 0.22) : (0.9 + rng() * 0.2);
+        const spec = LANDMARK_SPECS[kind];
+        const rad = spec.radius * scale;
+        const margin = kind === 'MARSHAL_POST' ? 76 : (kind === 'GRANDSTAND' ? 114 : 112);
+
+        for (const side of [preferredSide, -preferredSide]) {
+          const dist = n.halfWidth + margin + rng() * 24;
+          const lx = n.x + n.nx * side * dist;
+          const ly = n.y + n.ny * side * dist;
+          if (
+            hasTrackClearance(grid, lx, ly, rad + 28)
+            && isClearOfParallelPaths(parallelPaths, lx, ly, rad + 24)
+            && isClearOfLandmarks(landmarks, lx, ly, rad, 40)
+          ) {
+            const lm = makeLandmark(nextLandmarkId++, kind, lx, ly, n.angle, side, scale, rng(), n.id);
+            landmarks.push(lm);
+            addedLandmarks.push(lm);
+            break;
+          }
+        }
+      }
+    } else {
+      // ======================================================================
+      // TOUGE MOUNTAIN PASS: Parallel Valley Roads + Japanese Roadside Scenes
+      // ======================================================================
+      const roadHalfWidth = 30;
+      const minRibbonNodes = 10;
+      const maxRibbonNodes = 44;
+      let cooldownUntil = Math.max(fromIdx + 4, startNodeIdx - 2);
+      let sideToggle = rng() < 0.5 ? 1 : -1;
+
+      for (let i = cooldownUntil; i <= toIdx - minRibbonNodes; i++) {
+        if (i < cooldownUntil) continue;
+        const n0 = nodes[i];
+        if (Math.abs(n0.kappa) > 0.0022) continue;
+
+        // Prefer outer side of gentle bends so parallel offset expands cleanly
+        const firstSide = Math.abs(n0.kappa) > 0.0005 ? -Math.sign(n0.kappa) : sideToggle;
+        let chosenRaw = null;
+        let chosenSide = firstSide;
+
+        for (const side of [firstSide, -firstSide]) {
+          const raw = [];
+          const baseExtra = 162 + rng() * 24;
+          for (let j = i; j < Math.min(toIdx, i + maxRibbonNodes); j++) {
+            const nj = nodes[j];
+            if (Math.abs(nj.kappa) > 0.0023) break;
+            const wave = Math.sin((j - i) * 0.14) * 10;
+            const dist = nj.halfWidth + baseExtra + wave;
+            const px = nj.x + nj.nx * side * dist;
+            const py = nj.y + nj.ny * side * dist;
+            if (!hasTrackClearance(grid, px, py, roadHalfWidth + 68)) break;
+            if (!isClearOfParallelPaths(parallelPaths, px, py, roadHalfWidth + 46)) break;
+            if (raw.length > 0) {
+              const prev = raw[raw.length - 1];
+              const step = Math.hypot(px - prev.x, py - prev.y);
+              if (step < 10 || step > 68) break;
+            }
+            raw.push({ x: px, y: py, nodeId: nj.id });
+          }
+          if (raw.length >= minRibbonNodes) {
+            chosenRaw = raw;
+            chosenSide = side;
+            break;
+          }
+        }
+
+        if (chosenRaw) {
+          const ribbon = finalizeParallelRibbon(chosenRaw, {
+            id: nextPathId++,
+            kind: 'TOUGE_ROAD',
+            halfWidth: roadHalfWidth,
+            side: chosenSide,
+            speed: 220 + rng() * 75,
+            vehicleCount: chosenRaw.length >= 30 ? 4 : (chosenRaw.length >= 18 ? 3 : 2),
+            seed: rng()
+          });
+          if (ribbon) {
+            parallelPaths.push(ribbon);
+            addedPaths.push(ribbon);
+            sideToggle = -chosenSide;
+            cooldownUntil = i + chosenRaw.length + 22;
+          }
+        }
+      }
+
+      // Guaranteed signature rest-stop Vending Bay near start line (if in range)
+      if (fromIdx <= startNodeIdx + 8 && toIdx >= startNodeIdx) {
+        let placedStartBay = false;
+        for (const delta of [4, 1, 8, -2, 12]) {
+          const idx = Math.max(4, Math.min(nodes.length - 6, startNodeIdx + delta));
+          const n = nodes[idx];
+          const spec = LANDMARK_SPECS.VENDING_BAY;
+          for (const side of [1, -1]) {
+            const dist = n.halfWidth + 88;
+            const lx = n.x + n.nx * side * dist;
+            const ly = n.y + n.ny * side * dist;
+            if (
+              hasTrackClearance(grid, lx, ly, spec.radius + 26)
+              && isClearOfParallelPaths(parallelPaths, lx, ly, spec.radius + 24)
+              && isClearOfLandmarks(landmarks, lx, ly, spec.radius, 24)
+            ) {
+              const lm = makeLandmark(nextLandmarkId++, 'VENDING_BAY', lx, ly, n.angle, side, 1.0, rng(), n.id);
+              landmarks.push(lm);
+              addedLandmarks.push(lm);
+              placedStartBay = true;
+              break;
+            }
+          }
+          if (placedStartBay) break;
+        }
+      }
+
+      // Roadside Touge Buildings, Tea Houses, Overlooks, Radio Towers & Parked Turnouts
+      const stride = 15;
+      const tougeFallbackCycle = ['TEA_HOUSE', 'VILLAGE_HOUSE', 'OVERLOOK_DECK', 'PARKED_CLUSTER', 'RADIO_TOWER', 'VENDING_BAY'];
+      let lastKind = landmarks.length > 0 ? landmarks[landmarks.length - 1].kind : '';
+      for (let i = fromIdx + 6; i <= toIdx - 6; i += stride) {
+        const n = nodes[i];
+        const absK = Math.abs(n.kappa);
+        const preferredSide = absK > 0.0012 ? -Math.sign(n.kappa) : (rng() < 0.5 ? 1 : -1);
+
+        let kind;
+        const roll = rng();
+        if (absK > 0.0024) {
+          kind = roll < 0.44 ? 'OVERLOOK_DECK' : (roll < 0.72 ? 'RADIO_TOWER' : 'TEA_HOUSE');
+        } else {
+          if (roll < 0.28) kind = 'TEA_HOUSE';
+          else if (roll < 0.52) kind = 'VILLAGE_HOUSE';
+          else if (roll < 0.64) kind = 'VENDING_BAY';
+          else if (roll < 0.80) kind = 'PARKED_CLUSTER';
+          else if (roll < 0.91) kind = 'OVERLOOK_DECK';
+          else kind = 'RADIO_TOWER';
+        }
+        if (kind === lastKind) {
+          const idxCycle = tougeFallbackCycle.indexOf(kind);
+          kind = tougeFallbackCycle[(idxCycle + 1) % tougeFallbackCycle.length];
+        }
+
+        const scale = 0.88 + rng() * 0.24;
+        const spec = LANDMARK_SPECS[kind];
+        const rad = spec.radius * scale;
+        const baseMargin = (kind === 'VILLAGE_HOUSE' || kind === 'RADIO_TOWER') ? 116 : 94;
+
+        for (const side of [preferredSide, -preferredSide]) {
+          const dist = n.halfWidth + baseMargin + rng() * 28;
+          const lx = n.x + n.nx * side * dist;
+          const ly = n.y + n.ny * side * dist;
+          if (
+            hasTrackClearance(grid, lx, ly, rad + 28)
+            && isClearOfParallelPaths(parallelPaths, lx, ly, rad + 24)
+            && isClearOfLandmarks(landmarks, lx, ly, rad, 38)
+          ) {
+            const lm = makeLandmark(nextLandmarkId++, kind, lx, ly, n.angle, side, scale, rng(), n.id);
+            landmarks.push(lm);
+            addedLandmarks.push(lm);
+            lastKind = kind;
+            break;
+          }
+        }
+      }
+    }
+
+    suppressOverlappingTrees(nodes, fromIdx, toIdx, addedPaths.length ? parallelPaths : existingPaths, addedLandmarks.length ? landmarks : existingLandmarks);
+
+    return {
+      category,
+      parallelPaths,
+      landmarks,
+      nextPathId,
+      nextLandmarkId
+    };
+  }
+
+  export function appendUnlimitedSceneryChunk(scenery, nodes, fromIdx, toIdx) {
+    const base = scenery || {
+      category: 'TOUGE',
+      parallelPaths: [],
+      landmarks: [],
+      nextPathId: 1,
+      nextLandmarkId: 1
+    };
+    if (toIdx <= fromIdx + 4) return base;
+    return buildCourseScenery(nodes, {
+      category: 'TOUGE',
+      courseId: 'UNLIMITED',
+      startNodeIdx: 28,
+      finishNodeIdx: nodes.length - 6,
+      fromIdx,
+      toIdx,
+      existingPaths: base.parallelPaths,
+      existingLandmarks: base.landmarks,
+      nextPathId: base.nextPathId,
+      nextLandmarkId: base.nextLandmarkId
+    });
+  }
+
+  export function pruneSceneryBeforeNodeId(scenery, minNodeId) {
+    if (!scenery) return scenery;
+    scenery.parallelPaths = scenery.parallelPaths.filter((p) => p.nodeEndId >= minNodeId);
+    scenery.landmarks = scenery.landmarks.filter((l) => l.nodeId >= minNodeId);
+    return scenery;
+  }
+
+  function sampleRibbonAtS(path, sQuery) {
+    const pts = path.points;
+    const clampedS = Math.max(0, Math.min(path.length, sQuery));
+    let lo = 0;
+    let hi = pts.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].s <= clampedS) lo = mid;
+      else hi = mid;
+    }
+    const a = pts[lo];
+    const b = pts[hi];
+    const span = Math.max(1e-5, b.s - a.s);
+    const t = Math.max(0, Math.min(1, (clampedS - a.s) / span));
+    const tx = a.tx + (b.tx - a.tx) * t;
+    const ty = a.ty + (b.ty - a.ty) * t;
+    const len = Math.hypot(tx, ty) || 1;
+    const ux = tx / len;
+    const uy = ty / len;
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+      tx: ux,
+      ty: uy,
+      nx: -uy,
+      ny: ux
+    };
+  }
+
+  export function evaluateAmbientTraffic(path, timeSec) {
+    if (!path || !path.points || path.points.length < 2 || path.length < 180) return [];
+    const t = Number.isFinite(timeSec) ? timeSec : 0;
+    const isPit = path.kind === 'GP_PIT_LANE';
+    const isOpposite = !isPit;
+    const count = Math.max(1, path.vehicleCount || (isPit ? 1 : 2));
+    const speed = path.speed || (isPit ? 115 : 250);
+    const padBuffer = isPit ? 90 : 140;
+    const cycleLen = path.length + padBuffer;
+    const fadeDist = isPit ? 75 : 115;
+    const seedOffset = (path.seed || 0.37) * cycleLen;
+    const laneShift = isPit ? (-path.side * 6) : -7;
+
+    const cars = [];
+    for (let i = 0; i < count; i++) {
+      const phase = seedOffset + (i / count) * cycleLen;
+      let rawPos;
+      if (isOpposite) {
+        rawPos = ((phase - t * speed) % cycleLen + cycleLen) % cycleLen;
+      } else {
+        rawPos = ((phase + t * speed) % cycleLen + cycleLen) % cycleLen;
+      }
+      const s = rawPos - padBuffer * 0.5;
+      if (s < 0 || s > path.length) continue;
+
+      const fade = Math.max(0, Math.min(1, s / fadeDist, (path.length - s) / fadeDist));
+      if (fade <= 0.02) continue;
+
+      const sample = sampleRibbonAtS(path, s);
+      const dirX = isOpposite ? -sample.tx : sample.tx;
+      const dirY = isOpposite ? -sample.ty : sample.ty;
+      cars.push({
+        x: sample.x + sample.nx * laneShift,
+        y: sample.y + sample.ny * laneShift,
+        angle: Math.atan2(dirY, dirX),
+        s,
+        alpha: fade,
+        isOpposite,
+        isPit,
+        colorIdx: (Math.floor((path.id * 7 + i * 3)) % 5)
+      });
+    }
+    return cars;
+  }
+
   function finalizeCourse(tb, extraRearNodes, meta) {
     const startNodeIdx = 10 + extraRearNodes;
     const finishNodeIdx = tb.nodes.length - 36;
@@ -462,10 +1110,18 @@ export class TougeAudio {
     tb.nodes[finishNodeIdx].marker = 'FINISH_GANTRY';
     tb.nodes[finishNodeIdx + 12].marker = 'END_BARRICADE';
 
+    const scenery = buildCourseScenery(tb.nodes, {
+      category: meta.category,
+      courseId: meta.id,
+      startNodeIdx,
+      finishNodeIdx
+    });
+
     return {
       ...meta,
       nodes: tb.nodes,
       bounds: computeBounds(tb.nodes),
+      scenery,
       startNodeIdx,
       finishNodeIdx,
       startS: tb.nodes[startNodeIdx].s,
@@ -762,10 +1418,18 @@ export class TougeAudio {
     nodes[finishNodeIdx].marker = 'FINISH_GANTRY';
     nodes[finishNodeIdx + 12].marker = 'END_BARRICADE';
 
+    const scenery = buildCourseScenery(nodes, {
+      category: meta.category,
+      courseId: meta.id,
+      startNodeIdx,
+      finishNodeIdx
+    });
+
     return {
       ...meta,
       nodes,
       bounds: computeBounds(nodes),
+      scenery,
       startNodeIdx,
       finishNodeIdx,
       startS: nodes[startNodeIdx].s,
@@ -1224,6 +1888,10 @@ export class TougeAudio {
     formatDailyCountdown,
     formatDailyDateLabel,
     buildDailyCourse,
+    buildCourseScenery,
+    appendUnlimitedSceneryChunk,
+    pruneSceneryBeforeNodeId,
+    evaluateAmbientTraffic,
     TougeAudio,
     TrackBuilder,
     getCourse
