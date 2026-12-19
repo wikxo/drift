@@ -412,46 +412,6 @@ test('Instant Replay sampler and TV Zoom / Chase camera director interpolate smo
   assert.ok(Number.isFinite(tvCam.x) && Number.isFinite(tvCam.zoom));
   assert.ok(tvCam.zoom > 0.7 && tvCam.zoom <= 1.45);
   assert.ok(Number.isFinite(chaseCam.x) && Number.isFinite(chaseCam.zoom));
-
-  // Smooth driftMix transition in TV camera prevents abrupt drift-lead camera jerks
-  const camStart = computeReplayCamera({ ...frames[0], relTime: 0 }, frames[1], 'TV', null, 1 / 60);
-  const camStep = computeReplayCamera({ ...frames[1], relTime: 0.1, isDrifting: true }, frames[1], 'TV', camStart, 1 / 60);
-  assert.ok(camStep.driftMix > 0 && camStep.driftMix < 0.25, `driftMix should blend smoothly (${camStep.driftMix})`);
-
-  // Cubic spline interpolation produces smooth curved arc (not sharp linear chord kink) across corner points
-  const arcFrames = [0, 1, 2, 3, 4].map((i) => {
-    const theta = i * 0.35;
-    return {
-      t: i * 0.1,
-      x: Math.cos(theta) * 200,
-      y: Math.sin(theta) * 200,
-      angle: theta + Math.PI * 0.5,
-      speed: 700,
-      gear: 3,
-      braking: false,
-      isDrifting: true,
-      inGutter: false,
-      nodeIdx: i * 5,
-      tickCount: i * 12
-    };
-  });
-  const arcMid = sampleReplayFrame(arcFrames, 0.15);
-  const arcRadius = Math.hypot(arcMid.x, arcMid.y);
-  // Linear chord midpoint would sag inward to cos(0.175)*200 = 196.94; cubic spline stays much closer to true radius 200
-  assert.ok(arcRadius > 199.0 && arcRadius < 201.0, `Cubic spline should preserve curved arc radius (~200), got ${arcRadius}`);
-
-  // Legacy 0.01s-quantized leaderboard replay timestamps are reconstructed smoothly from 120Hz tickCount
-  const legacyQuantized = [
-    '0,0,0,-1.57,0,0,0,0,400,2,0,10,0,1',
-    '0.03,0,-13,-1.57,0,0,0,0,400,2,0,11,4,1',
-    '0.07,0,-27,-1.57,0,0,0,0,400,2,0,12,8,1',
-    '0.1,0,-40,-1.57,0,0,0,0,400,2,0,13,12,1'
-  ];
-  const decodedLegacy = decodeRunReplayFrames(legacyQuantized);
-  const dt1 = decodedLegacy[1].t - decodedLegacy[0].t;
-  const dt2 = decodedLegacy[2].t - decodedLegacy[1].t;
-  const dt3 = decodedLegacy[3].t - decodedLegacy[2].t;
-  assert.ok(Math.abs(dt1 - dt2) < 1e-6 && Math.abs(dt2 - dt3) < 1e-6, `De-jittered intervals should be uniform (${dt1}, ${dt2}, ${dt3})`);
 });
 
 test('keystroke bitmask packs and unpacks WASD + Space accurately', () => {

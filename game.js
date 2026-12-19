@@ -54,7 +54,7 @@ import {
 
 const FIXED_DT = 1 / 120;
 const GHOST_STRIDE = 2; // 60Hz ghost frames
-const REPLAY_STRIDE = 2; // 60Hz instant replay frames
+const REPLAY_STRIDE = 4; // 30Hz instant replay frames
 const MODE_TA = 'TIME_ATTACK';
 const MODE_UNLIM = 'UNLIMITED';
 const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
@@ -352,8 +352,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     primary: '', tertiary: '', deltaShow: '', deltaLabel: '', deltaText: '', deltaCls: '',
     atmo: '', atmoPhase: '', weatherHud: '', driftPts: '', mult: '', driftLbl: '',
     multPct: -1, comboPct: -1, speed: -1, gear: '', litCount: -1,
-    rkMask: -1, rkTelem: '',
-    repTime: '', repDur: '', repScrub: -1, repPlay: '', repCam: '', repSpd: -1
+    rkMask: -1, rkTelem: ''
   };
   const replayState = {
     active: false,
@@ -365,7 +364,6 @@ function getCarGhostStorageKey(courseId, carKey) {
     cam: null,
     rafId: null,
     lastNow: 0,
-    emaDt: 1 / 60,
     returnTab: null
   };
 
@@ -1706,7 +1704,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       sectorProgress: gameMode === MODE_UNLIM ? (scoreState.distanceMeters / 260) : 0,
       keysMask: packKeyMask(keys)
     });
-    const maxLen = gameMode === MODE_UNLIM ? 1200 : 7200;
+    const maxLen = gameMode === MODE_UNLIM ? 600 : 4800;
     if (replayRec.length > maxLen) {
       replayRec.splice(0, replayRec.length - maxLen);
     }
@@ -2438,120 +2436,22 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const maxSegSq = 16000;
     for (let i = 1; i < trail.length; i++) {
       const p0 = trail[i - 1], p1 = trail[i];
-      if ((p1.x - p0.x) ** 2 + (p1.y - p0.y) ** 2 > maxSegSq) continue;
+      if ((p1.x - p0.x) ** 2 + (p1.y - p0.y) ** 2 > 8000) continue;
       const t = Math.max(0, p1.life / p1.maxLife);
       const strength = t * p1.intensity;
       if (strength < 0.02) continue;
 
-      const prevOk = i >= 2 && ((p0.x - trail[i - 2].x) ** 2 + (p0.y - trail[i - 2].y) ** 2 <= maxSegSq);
-      const nextOk = i + 1 < trail.length && ((trail[i + 1].x - p1.x) ** 2 + (trail[i + 1].y - p1.y) ** 2 <= maxSegSq);
-      const sx = prevOk ? (trail[i - 2].x + p0.x) * 0.5 : p0.x;
-      const sy = prevOk ? (trail[i - 2].y + p0.y) * 0.5 : p0.y;
-      const ex = nextOk ? (p0.x + p1.x) * 0.5 : p1.x;
-      const ey = nextOk ? (p0.y + p1.y) * 0.5 : p1.y;
-
-      ctx.strokeStyle = `rgba(255, 24, 58, ${(strength * (p1.braking ? 0.42 : 0.24)).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(255, 24, 58, ${strength * (p1.braking ? 0.42 : 0.24)})`;
       ctx.lineWidth = (p1.braking ? 11.5 : 6.0) * (0.35 + t * 0.65);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo(p0.x, p0.y, ex, ey);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
 
-      ctx.strokeStyle = p1.braking
-        ? `rgba(255, 165, 180, ${(strength * 0.85).toFixed(3)})`
-        : `rgba(255, 55, 85, ${(strength * 0.55).toFixed(3)})`;
+      ctx.strokeStyle = p1.braking ? `rgba(255, 165, 180, ${strength * 0.85})` : `rgba(255, 55, 85, ${strength * 0.55})`;
       ctx.lineWidth = (p1.braking ? 3.2 : 1.8) * (0.4 + t * 0.6);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo(p0.x, p0.y, ex, ey);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
     }
     ctx.restore();
-  }
-
-  function drawReplayTrails(frames, timeSec, carKeyVal, wetLevel, isLowGfx) {
-    if (!Array.isArray(frames) || frames.length < 2 || timeSec <= 0.01) return;
-    const spec = CAR_PRESETS[carKeyVal] || CAR_PRESETS.AE86;
-
-    // 1. Smooth spline-sampled drift skid marks behind the car
-    const skidSpan = 1.25;
-    const skidSteps = isLowGfx ? 14 : 26;
-    const tireSpan = spec.isBike ? 0 : 8.5;
-    const skidAlpha = (0.36 * (1 - 0.45 * wetLevel)).toFixed(3);
-    ctx.save();
-    ctx.strokeStyle = `rgba(8, 10, 14, ${skidAlpha})`;
-    ctx.lineWidth = spec.isBike ? 3.2 : 3.6;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    let prevL = null;
-    let prevR = null;
-    ctx.beginPath();
-    for (let i = skidSteps; i >= 0; i--) {
-      const st = timeSec - (i / skidSteps) * skidSpan;
-      if (st < 0) continue;
-      const sf = sampleReplayFrame(frames, st);
-      if (!sf || !sf.isDrifting || sf.speed < 80) {
-        prevL = null;
-        prevR = null;
-        continue;
-      }
-      const fx = Math.cos(sf.angle), fy = Math.sin(sf.angle);
-      const rx = -fy, ry = fx;
-      const lx = sf.x - fx * 15 - rx * tireSpan;
-      const ly = sf.y - fy * 15 - ry * tireSpan;
-      if (prevL && (lx - prevL.x) ** 2 + (ly - prevL.y) ** 2 < 9000) {
-        ctx.moveTo(prevL.x, prevL.y);
-        ctx.lineTo(lx, ly);
-      }
-      prevL = { x: lx, y: ly };
-      if (!spec.isBike) {
-        const rrx = sf.x - fx * 15 + rx * tireSpan;
-        const rry = sf.y - fy * 15 + ry * tireSpan;
-        if (prevR && (rrx - prevR.x) ** 2 + (rry - prevR.y) ** 2 < 9000) {
-          ctx.moveTo(prevR.x, prevR.y);
-          ctx.lineTo(rrx, rry);
-        }
-        prevR = { x: rrx, y: rry };
-      }
-    }
-    ctx.stroke();
-    ctx.restore();
-
-    // 2. Smooth quadratic-Bezier glowing taillight ribbons sampled directly from the cubic replay spline
-    if (isLowGfx) return;
-    const tailSpanSec = 0.30;
-    const tailSteps = 16;
-    const tailDist = spec.isF1 ? 25.0 : 21.5;
-    const tailHalf = spec.isF1 ? 8.5 : 7.0;
-    const rTrailL = [];
-    const rTrailR = [];
-    const rTrailC = [];
-    for (let i = tailSteps; i >= 0; i--) {
-      const age = (i / tailSteps) * tailSpanSec;
-      const st = timeSec - age;
-      if (st < 0) continue;
-      const sf = sampleReplayFrame(frames, st);
-      if (!sf || sf.speed <= 85) continue;
-      const fx = Math.cos(sf.angle), fy = Math.sin(sf.angle);
-      const rx = -fy, ry = fx;
-      const life = Math.max(0, 1 - age / tailSpanSec);
-      const intensity = Math.min(1, (sf.speed - 85) / 380);
-      if (spec.isBike) {
-        rTrailC.push({ x: sf.x - fx * 18.5, y: sf.y - fy * 18.5, life, maxLife: 1, intensity, braking: sf.braking });
-      } else {
-        rTrailL.push({ x: sf.x - fx * tailDist - rx * tailHalf, y: sf.y - fy * tailDist - ry * tailHalf, life, maxLife: 1, intensity, braking: sf.braking });
-        rTrailR.push({ x: sf.x - fx * tailDist + rx * tailHalf, y: sf.y - fy * tailDist + ry * tailHalf, life, maxLife: 1, intensity, braking: sf.braking });
-        if (spec.isF1 && sf.braking) {
-          rTrailC.push({ x: sf.x - fx * 25.5, y: sf.y - fy * 25.5, life, maxLife: 1, intensity: 1.0, braking: true });
-        }
-      }
-    }
-    if (rTrailL.length >= 2) drawGlowingTailRibbon(rTrailL);
-    if (rTrailR.length >= 2) drawGlowingTailRibbon(rTrailR);
-    if (rTrailC.length >= 2) drawGlowingTailRibbon(rTrailC);
   }
 
   function drawGateRoadPaint(node, isFinish) {
@@ -3457,8 +3357,6 @@ function getCarGhostStorageKey(courseId, carKey) {
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
-    } else if (replayOverride.frames) {
-      drawReplayTrails(replayOverride.frames, replayOverride.time || 0, carKeyVal, wetLevel, isLowGfx);
     }
 
     // Player Car
@@ -3815,41 +3713,22 @@ function getCarGhostStorageKey(courseId, carKey) {
   const replaySpeedBtns = Array.from(document.querySelectorAll('[data-replay-speed]'));
 
   function syncReplayUI() {
-    const nextTime = formatTime(replayState.time);
-    if (dom.replayTime && hudCache.repTime !== nextTime) {
-      hudCache.repTime = nextTime;
-      dom.replayTime.textContent = nextTime;
-    }
-    const nextDur = formatTime(replayState.duration);
-    if (dom.replayDuration && hudCache.repDur !== nextDur) {
-      hudCache.repDur = nextDur;
-      dom.replayDuration.textContent = nextDur;
-    }
+    if (dom.replayTime) dom.replayTime.textContent = formatTime(replayState.time);
+    if (dom.replayDuration) dom.replayDuration.textContent = formatTime(replayState.duration);
     if (dom.replayScrub && replayState.duration > 0) {
-      const nextScrub = Math.round((replayState.time / replayState.duration) * 1000);
-      if (hudCache.repScrub !== nextScrub) {
-        hudCache.repScrub = nextScrub;
-        dom.replayScrub.value = String(nextScrub);
-      }
+      dom.replayScrub.value = String(Math.round((replayState.time / replayState.duration) * 1000));
     }
-    const nextPlay = replayState.playing
-      ? 'Pause'
-      : (replayState.time >= replayState.duration - 0.02 ? 'Replay' : 'Play');
-    if (dom.btnReplayPlay && hudCache.repPlay !== nextPlay) {
-      hudCache.repPlay = nextPlay;
-      dom.btnReplayPlay.textContent = nextPlay;
+    if (dom.btnReplayPlay) {
+      dom.btnReplayPlay.textContent = replayState.playing
+        ? 'Pause'
+        : (replayState.time >= replayState.duration - 0.02 ? 'Replay' : 'Play');
     }
-    const nextCam = replayState.camMode === 'TV' ? 'Cam: TV Zoom' : 'Cam: Chase';
-    if (dom.btnReplayCam && hudCache.repCam !== nextCam) {
-      hudCache.repCam = nextCam;
-      dom.btnReplayCam.textContent = nextCam;
+    if (dom.btnReplayCam) {
+      dom.btnReplayCam.textContent = replayState.camMode === 'TV' ? 'Cam: TV Zoom' : 'Cam: Chase';
     }
-    if (hudCache.repSpd !== replayState.speed) {
-      hudCache.repSpd = replayState.speed;
-      for (const btn of replaySpeedBtns) {
-        const spd = Number(btn.getAttribute('data-replay-speed'));
-        btn.classList.toggle('active', Math.abs(spd - replayState.speed) < 0.01);
-      }
+    for (const btn of replaySpeedBtns) {
+      const spd = Number(btn.getAttribute('data-replay-speed'));
+      btn.classList.toggle('active', Math.abs(spd - replayState.speed) < 0.01);
     }
   }
 
@@ -3876,11 +3755,10 @@ function getCarGhostStorageKey(courseId, carKey) {
   function renderReplayAtCurrentTime(dt = 0) {
     if (!replayData || !replayData.frames || replayData.frames.length < 2) return;
     const frameObj = sampleReplayFrame(replayData.frames, replayState.time);
-    const aheadObj = sampleReplayFrame(replayData.frames, Math.min(replayState.duration, replayState.time + 0.42));
+    const aheadObj = sampleReplayFrame(replayData.frames, Math.min(replayState.duration, replayState.time + 0.55));
     if (!frameObj) return;
 
-    const camDt = dt > 0 ? Math.max(1 / 120, dt * Math.max(0.35, replayState.speed)) : (1 / 60);
-    replayState.cam = computeReplayCamera(frameObj, aheadObj, replayState.camMode, replayState.cam, camDt);
+    replayState.cam = computeReplayCamera(frameObj, aheadObj, replayState.camMode, replayState.cam, Math.max(1 / 120, dt || 1 / 60));
 
     // Advance rain streaks smoothly during slow-mo replays when wet
     const atmo = getActiveAtmosphere(replayData.mode, frameObj.sectorProgress, replayData.weather === 'RAIN');
@@ -3900,8 +3778,6 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     renderWorld(0, {
       frame: frameObj,
-      frames: replayData.frames,
-      time: replayState.time,
       camX: replayState.cam.x,
       camY: replayState.cam.y,
       zoom: replayState.cam.zoom,
@@ -3925,19 +3801,12 @@ function getCarGhostStorageKey(courseId, carKey) {
     const rawDt = Math.min(0.05, Math.max(0, (now - replayState.lastNow) / 1000));
     replayState.lastNow = now;
 
-    // Lightly damp rAF frame-interval micro-jitter while tracking actual refresh rate cleanly
-    let stepDt = rawDt;
-    if (rawDt > 0.002 && rawDt < 0.04) {
-      replayState.emaDt = replayState.emaDt * 0.72 + rawDt * 0.28;
-      stepDt = replayState.emaDt;
-    }
-
-    replayState.time = Math.min(replayState.duration, replayState.time + stepDt * replayState.speed);
+    replayState.time = Math.min(replayState.duration, replayState.time + rawDt * replayState.speed);
     if (replayState.time >= replayState.duration) {
       replayState.playing = false;
     }
 
-    renderReplayAtCurrentTime(stepDt);
+    renderReplayAtCurrentTime(rawDt);
     if (replayState.active && replayState.playing) {
       replayState.rafId = requestAnimationFrame(replayFrameLoop);
     } else {
@@ -3966,15 +3835,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayState.camMode = 'TV';
     replayState.cam = null;
     replayState.lastNow = performance.now();
-    replayState.emaDt = 1 / 60;
     hudCache.rkMask = -1;
     hudCache.rkTelem = '';
-    hudCache.repTime = '';
-    hudCache.repDur = '';
-    hudCache.repScrub = -1;
-    hudCache.repPlay = '';
-    hudCache.repCam = '';
-    hudCache.repSpd = -1;
 
     const spec = CAR_PRESETS[replayData.carKey] || CAR_PRESETS.AE86;
     const courseLabel = replayData.mode === MODE_TA
