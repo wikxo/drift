@@ -274,8 +274,9 @@ export class TougeAudio {
   // C1-CONTINUOUS CLOTHOID / SPLINE TRACK BUILDER
   // ==========================================================================
   export class TrackBuilder {
-    constructor(clampAngle = true) {
+    constructor(clampAngle = true, rng = Math.random) {
       this.clampAngle = clampAngle;
+      this.rng = typeof rng === 'function' ? rng : Math.random;
       this.reset(114);
     }
 
@@ -375,7 +376,7 @@ export class TougeAudio {
       if (rel < -0.32) return 1;
       if (Math.abs(rel + deltaAngleMag) > MAX_REL_ANGLE) return -1;
       if (Math.abs(rel - deltaAngleMag) > MAX_REL_ANGLE) return 1;
-      return Math.random() < 0.5 ? 1 : -1;
+      return this.rng() < 0.5 ? 1 : -1;
     }
 
     appendModularSector(type, sectorId, targetHalfWidth, sharpness = 1.0) {
@@ -785,6 +786,198 @@ export class TougeAudio {
     });
   }
 
+  export const DAILY_COURSE_ID_REGEX = /^DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$/;
+
+  export function isDailyCourseId(courseId) {
+    return typeof courseId === 'string' && DAILY_COURSE_ID_REGEX.test(courseId);
+  }
+
+  export function getDailyDateKey(date = new Date()) {
+    const d = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date();
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}${m}${day}`;
+  }
+
+  export function getDailyCourseId(date = new Date()) {
+    return `DAILY_${getDailyDateKey(date)}`;
+  }
+
+  export function getMsUntilNextDailyReset(date = new Date()) {
+    const d = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date();
+    const nextMidnightUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0);
+    return Math.max(0, nextMidnightUtc - d.getTime());
+  }
+
+  export function formatDailyCountdown(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+  export function formatDailyDateLabel(dateKeyOrId) {
+    const raw = String(dateKeyOrId || '').replace(/^DAILY_/, '');
+    if (!/^\d{8}$/.test(raw)) return 'TODAY';
+    const monthIdx = Math.max(0, Math.min(11, parseInt(raw.slice(4, 6), 10) - 1));
+    const dayNum = parseInt(raw.slice(6, 8), 10);
+    return `${MONTH_SHORT[monthIdx]} ${dayNum}`;
+  }
+
+  function hashSeedString(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function createSeededRng(seed) {
+    let a = (seed >>> 0) || 1;
+    return function nextRand() {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const DAILY_STAGE_PREFIXES = [
+    'KUROGANE', 'HAKONE', 'MYOGI', 'TSUKUBA', 'MOMIJI',
+    'SHOUMARU', 'TATEYAMA', 'KIRIFURI', 'ASHINOKO', 'SHIRAKAWA',
+    'HARUNA', 'YATSU', 'AZUMA', 'TAKAO', 'MIKAWA',
+    'KISO', 'FUJIYAMA', 'NANATSU', 'NIKKO', 'ZAO'
+  ];
+
+  const DAILY_TOUGE_SUFFIXES = ['PASS', 'RIDGE', 'TOUGE', 'DESCENT', 'SUMMIT', 'GORGE', 'CREST'];
+  const DAILY_GP_SUFFIXES = ['CIRCUIT', 'RING', 'EXPRESS', 'SPEEDWAY', 'GP'];
+
+  const DAILY_ARCHETYPES = [
+    {
+      id: 'TECH_TOUGE',
+      label: 'Technical Touge',
+      category: 'TOUGE',
+      hasGutters: true,
+      hwMin: 104,
+      hwMax: 114,
+      sharpMin: 1.02,
+      sharpMax: 1.18,
+      sectorsMin: 6,
+      sectorsMax: 7,
+      pool: ['TIGHT_HAIRPIN', 'DOUBLE_APEX', 'CHICANE_SBEND', 'WIDE_SWEEPER', 'TIGHT_HAIRPIN', 'CHICANE_SBEND']
+    },
+    {
+      id: 'EXPRESS_PASS',
+      label: 'High-Speed Pass',
+      category: 'TOUGE',
+      hasGutters: true,
+      hwMin: 114,
+      hwMax: 124,
+      sharpMin: 0.88,
+      sharpMax: 1.04,
+      sectorsMin: 7,
+      sectorsMax: 8,
+      pool: ['WIDE_SWEEPER', 'HIGH_SPEED_KINK', 'CHICANE_SBEND', 'DOUBLE_APEX', 'WIDE_SWEEPER', 'HIGH_SPEED_KINK']
+    },
+    {
+      id: 'SWITCHBACK_SPRINT',
+      label: 'Switchback Sprint',
+      category: 'TOUGE',
+      hasGutters: true,
+      hwMin: 100,
+      hwMax: 110,
+      sharpMin: 1.08,
+      sharpMax: 1.24,
+      sectorsMin: 6,
+      sectorsMax: 7,
+      pool: ['TIGHT_HAIRPIN', 'DOUBLE_APEX', 'TIGHT_HAIRPIN', 'CHICANE_SBEND', 'DOUBLE_APEX', 'HIGH_SPEED_KINK']
+    },
+    {
+      id: 'DAILY_GP',
+      label: 'Grand Prix Stage',
+      category: 'GP',
+      hasGutters: false,
+      hwMin: 134,
+      hwMax: 148,
+      sharpMin: 0.84,
+      sharpMax: 0.99,
+      sectorsMin: 7,
+      sectorsMax: 8,
+      pool: ['WIDE_SWEEPER', 'HIGH_SPEED_KINK', 'CHICANE_SBEND', 'DOUBLE_APEX', 'WIDE_SWEEPER', 'CHICANE_SBEND']
+    }
+  ];
+
+  export function buildDailyCourse(dateKeyOrId = getDailyDateKey()) {
+    const rawKey = String(dateKeyOrId || '').replace(/^DAILY_/, '');
+    const dateKey = /^\d{8}$/.test(rawKey) ? rawKey : getDailyDateKey();
+    const courseId = `DAILY_${dateKey}`;
+    const rng = createSeededRng(hashSeedString(`MIDNIGHT_TOUGE_DAILY::${dateKey}`));
+
+    const archetype = DAILY_ARCHETYPES[Math.floor(rng() * DAILY_ARCHETYPES.length)];
+    const prefix = DAILY_STAGE_PREFIXES[Math.floor(rng() * DAILY_STAGE_PREFIXES.length)];
+    const suffixes = archetype.category === 'GP' ? DAILY_GP_SUFFIXES : DAILY_TOUGE_SUFFIXES;
+    const suffix = suffixes[Math.floor(rng() * suffixes.length)];
+    const stageName = `${prefix} ${suffix}`;
+
+    const baseHw = Math.round(archetype.hwMin + rng() * (archetype.hwMax - archetype.hwMin));
+    const sectorCount = archetype.sectorsMin + Math.floor(rng() * (archetype.sectorsMax - archetype.sectorsMin + 1));
+
+    const tb = new TrackBuilder(true, rng);
+    const extraRear = 18;
+    tb.reset(baseHw + 4, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    const launchLen = Math.round(520 + rng() * 180);
+    tb.appendSegment(launchLen + extraRear * NODE_STEP, 0, 0, 'DAILY LAUNCH', baseHw + 4, true);
+
+    let lastType = '';
+    for (let s = 1; s <= sectorCount; s++) {
+      let pick = archetype.pool[Math.floor(rng() * archetype.pool.length)];
+      if (pick === lastType) {
+        pick = archetype.pool[(archetype.pool.indexOf(pick) + 1) % archetype.pool.length];
+      }
+      lastType = pick;
+
+      const widthJitter = Math.round((rng() - 0.5) * 14);
+      const sectorHw = Math.max(96, Math.min(154, baseHw + widthJitter));
+      const sharpness = archetype.sharpMin + rng() * (archetype.sharpMax - archetype.sharpMin);
+      tb.appendModularSector(pick, s, sectorHw, sharpness);
+
+      if (s < sectorCount && rng() < 0.45) {
+        const breatherLen = Math.round(180 + rng() * 240);
+        tb.appendSegment(breatherLen, 0, s, 'CONNECTOR STRAIGHT', baseHw, false);
+      }
+    }
+
+    // Re-align smoothly toward PASS_AXIS before the final finish sprint
+    const relEnd = tb.curAngle - PASS_AXIS;
+    if (Math.abs(relEnd) > 0.14) {
+      const alignDeg = (-relEnd * 180) / Math.PI;
+      tb.appendTurnDeg(alignDeg, Math.max(baseHw + 180, 340), sectorCount + 1, 'FINAL EXIT', baseHw + 2, true);
+    }
+
+    const finishLen = Math.round(920 + rng() * 140);
+    tb.appendSegment(finishLen, 0, sectorCount + 1, `${prefix} FINISH`, baseHw + 4, true);
+
+    const course = finalizeCourse(tb, extraRear, {
+      id: courseId,
+      name: stageName,
+      tag: `DAILY ${formatDailyDateLabel(dateKey)} // ${archetype.label.toUpperCase()}`,
+      category: archetype.category,
+      hasGutters: archetype.hasGutters,
+      isDaily: true,
+      dailyDateKey: dateKey,
+      dailyArchetype: archetype.label,
+      sectorCount
+    });
+    course.lengthKm = Math.round(((course.finishS - course.startS) / 14000) * 100) / 100;
+    return course;
+  }
+
   export const COURSE_ORDER = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
   export const SECTOR_POOL = [
     'WIDE_SWEEPER',
@@ -805,6 +998,12 @@ export class TougeAudio {
 
   const courseCache = {};
   export function getCourse(courseId) {
+    if (isDailyCourseId(courseId)) {
+      if (!courseCache[courseId]) {
+        courseCache[courseId] = buildDailyCourse(courseId);
+      }
+      return courseCache[courseId];
+    }
     const id = COURSE_BUILDERS[courseId] ? courseId : 'AKINA';
     if (!courseCache[id]) {
       courseCache[id] = COURSE_BUILDERS[id]();
@@ -817,6 +1016,14 @@ export class TougeAudio {
     PASS_AXIS,
     COURSE_ORDER,
     SECTOR_POOL,
+    DAILY_COURSE_ID_REGEX,
+    isDailyCourseId,
+    getDailyDateKey,
+    getDailyCourseId,
+    getMsUntilNextDailyReset,
+    formatDailyCountdown,
+    formatDailyDateLabel,
+    buildDailyCourse,
     TougeAudio,
     TrackBuilder,
     getCourse

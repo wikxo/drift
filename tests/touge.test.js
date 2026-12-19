@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COURSE_ORDER, getCourse } from '../track.js';
+import {
+  COURSE_ORDER,
+  getCourse,
+  isDailyCourseId,
+  getDailyDateKey,
+  getDailyCourseId,
+  getMsUntilNextDailyReset,
+  formatDailyCountdown,
+  formatDailyDateLabel,
+  buildDailyCourse
+} from '../track.js';
 import {
   CAR_META,
+  isValidCourseId,
   formatTime,
   sanitizeDriverName,
   buildEntryDocId,
@@ -521,5 +532,125 @@ test('runReplay native-list codec encodes, downsamples, decodes, preserves keysM
     isPublic: true
   }).valid, false);
 });
+
+test('Daily Map generator is deterministic per UTC day, changes on the next day, and builds valid geometry', () => {
+  const day1 = new Date('2026-12-19T14:30:00Z');
+  const day1Later = new Date('2026-12-19T23:59:55Z');
+  const day2 = new Date('2026-12-20T00:00:05Z');
+
+  assert.equal(getDailyDateKey(day1), '20261219');
+  assert.equal(getDailyCourseId(day1), 'DAILY_20261219');
+  assert.equal(getDailyCourseId(day1Later), 'DAILY_20261219');
+  assert.equal(getDailyCourseId(day2), 'DAILY_20261220');
+  assert.equal(formatDailyDateLabel('DAILY_20261219'), 'DEC 19');
+  assert.equal(formatDailyCountdown(getMsUntilNextDailyReset(day1Later)), '00:00:05');
+
+  const c1a = buildDailyCourse('20261219');
+  const c1b = getCourse('DAILY_20261219');
+  const c2 = getCourse('DAILY_20261220');
+
+  // Same day produces identical track geometry & metadata
+  assert.equal(c1a.id, 'DAILY_20261219');
+  assert.equal(c1a.isDaily, true);
+  assert.equal(c1a.name, c1b.name);
+  assert.equal(c1a.nodes.length, c1b.nodes.length);
+  assert.equal(c1a.finishS, c1b.finishS);
+  assert.equal(c1a.nodes[120].x, c1b.nodes[120].x);
+  assert.equal(c1a.nodes[120].y, c1b.nodes[120].y);
+
+  // Next day produces a different map
+  assert.equal(c2.id, 'DAILY_20261220');
+  const differs = c1a.name !== c2.name
+    || c1a.nodes.length !== c2.nodes.length
+    || Math.abs(c1a.nodes[120].x - c2.nodes[120].x) > 1
+    || Math.abs(c1a.nodes[120].y - c2.nodes[120].y) > 1;
+  assert.equal(differs, true, 'consecutive days should generate distinct daily maps');
+
+  // Every node across several consecutive daily maps is finite with valid step spacing & markers
+  for (const key of ['20261219', '20261220', '20261221', '20261222', '20261223']) {
+    const course = buildDailyCourse(key);
+    assert.ok(course.nodes.length > 200, `${key} should have >200 nodes`);
+    assert.ok(course.finishS > course.startS + 4000, `${key} should have substantial length`);
+    assert.equal(course.nodes[course.startNodeIdx + 3].marker, 'START_GANTRY');
+    assert.equal(course.nodes[course.finishNodeIdx].marker, 'FINISH_GANTRY');
+    for (let i = 0; i < course.nodes.length; i++) {
+      const n = course.nodes[i];
+      assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.s));
+      assert.ok(n.halfWidth >= 80 && n.halfWidth <= 170);
+      if (i > 0) {
+        const step = Math.hypot(n.x - course.nodes[i - 1].x, n.y - course.nodes[i - 1].y);
+        assert.ok(step > 1 && step < 100, `${key}[${i}] step sanity`);
+      }
+    }
+  }
+});
+
+test('Daily course IDs pass leaderboard, ghost, replay, and local PB validation while malformed daily IDs fail', () => {
+  assert.equal(isDailyCourseId('DAILY_20261219'), true);
+  assert.equal(isValidCourseId('DAILY_20261219'), true);
+  assert.equal(isValidCourseId('DAILY_20269999'), false);
+  assert.equal(isValidCourseId('DAILY_19990101'), false);
+  assert.equal(isValidCourseId('DAILY_abc'), false);
+
+  const onlineRes = validateOnlinePayload({
+    ownerId: 'uid_daily',
+    courseId: 'DAILY_20261219',
+    carKey: 'AE86',
+    driverName: 'DRILLER',
+    time: 34.56,
+    driftScore: 6200,
+    weather: 'DRY',
+    isPublic: true
+  });
+  assert.equal(onlineRes.valid, true);
+
+  const ghostRes = validateCourseGhostPayload({
+    ownerId: 'uid_daily',
+    courseId: 'DAILY_20261219',
+    carKey: 'AE86',
+    driverName: 'DRILLER',
+    time: 34.56,
+    weather: 'DRY',
+    stride: 6,
+    frameCount: 2,
+    ghostData: '[[0,0,-1.57,0,0],[0,-24,-1.57,0,24]]',
+    isPublic: true
+  });
+  assert.equal(ghostRes.valid, true);
+
+  const replayRes = validateRunReplayPayload({
+    ownerId: 'uid_daily',
+    courseId: 'DAILY_20261219',
+    carKey: 'AE86',
+    driverName: 'DRILLER',
+    time: 34.56,
+    weather: 'DRY',
+    frameCount: 2,
+    frames: ['0,0,0,-1.57,0,0,0,0,0,1,0,10,0,1', '0.1,0,-20,-1.57,0,0,0,0,200,2,0,11,12,1'],
+    isPublic: true
+  });
+  assert.equal(replayRes.valid, true);
+
+  const pb1 = recordLocalPersonalBest({}, {
+    courseId: 'DAILY_20261219',
+    carKey: 'AE86',
+    time: 36.1,
+    driftScore: 4100,
+    weather: 'DRY'
+  });
+  assert.equal(pb1.improvedTime, true);
+  assert.equal(pb1.store.DAILY_20261219.AE86.bestTime, 36.1);
+
+  const pb2 = recordLocalPersonalBest(pb1.store, {
+    courseId: 'DAILY_20261219',
+    carKey: 'AE86',
+    time: 34.8,
+    driftScore: 5200,
+    weather: 'DRY'
+  });
+  assert.equal(pb2.improvedTime, true);
+  assert.equal(pb2.store.DAILY_20261219.AE86.bestTime, 34.8);
+});
+
 
 

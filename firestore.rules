@@ -36,8 +36,12 @@ service cloud.firestore {
 
     function isValidCourseId(courseId) {
       return courseId is string
+        && courseId.size() >= 3
         && courseId.size() <= 20
-        && courseId in ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+        && (
+          courseId in ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'] ||
+          courseId.matches('^DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$')
+        );
     }
 
     function isValidCarKey(carKey) {
@@ -208,7 +212,7 @@ service cloud.firestore {
       // Public non-PII online Time-Attack standings; also allow a signed-in user to check
       // whether their own {uid}_{course}_{car} doc exists before creating it (resource == null)
       allow get: if isValidId(entryId) && (
-        (resource == null && isSignedIn() && entryId.matches('^' + request.auth.uid + '_[A-Z]+_[A-Z0-9]+$')) ||
+        (resource == null && isSignedIn() && entryId.matches('^' + request.auth.uid + '_([A-Z]+|DAILY_[0-9]{8})_[A-Z0-9]+$')) ||
         (resource != null && existing().isPublic == true)
       );
       allow list: if existing().isPublic == true;

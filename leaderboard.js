@@ -38,10 +38,15 @@ export function unpackKeyMask(mask) {
 }
 
 export const VALID_COURSES = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
+export const DAILY_COURSE_REGEX = /^DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$/;
 export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
 export const DRIVER_NAME_MAX = 16;
 export const DRIVER_NAME_REGEX = /^[a-zA-Z0-9 _-]+$/;
 export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+export function isValidCourseId(courseId) {
+  return typeof courseId === 'string' && (VALID_COURSES.includes(courseId) || DAILY_COURSE_REGEX.test(courseId));
+}
 
 export const CAR_META = {
   AE86: { short: 'AE86', name: 'AE86 TRUENO', classColor: '#eef2f9', accent: '#ff9e2c' },
@@ -100,7 +105,7 @@ export function sanitizeOnlineEntry(raw, fallbackId = null) {
   const ownerId = typeof raw.ownerId === 'string' && ID_REGEX.test(raw.ownerId) && raw.ownerId.length <= 128
     ? raw.ownerId
     : null;
-  const courseId = typeof raw.courseId === 'string' && VALID_COURSES.includes(raw.courseId)
+  const courseId = isValidCourseId(raw.courseId)
     ? raw.courseId
     : null;
   const carKey = typeof raw.carKey === 'string' && VALID_CARS.includes(raw.carKey)
@@ -138,7 +143,7 @@ export function validateOnlinePayload(payload) {
   if (typeof ownerId !== 'string' || ownerId.length < 1 || ownerId.length > 128 || !ID_REGEX.test(ownerId)) {
     return { valid: false, reason: 'Invalid ownerId' };
   }
-  if (!VALID_COURSES.includes(courseId)) return { valid: false, reason: 'Invalid courseId' };
+  if (!isValidCourseId(courseId)) return { valid: false, reason: 'Invalid courseId' };
   if (!VALID_CARS.includes(carKey)) return { valid: false, reason: 'Invalid carKey' };
   if (typeof driverName !== 'string' || driverName.length < 1 || driverName.length > DRIVER_NAME_MAX || !DRIVER_NAME_REGEX.test(driverName)) {
     return { valid: false, reason: 'Invalid driverName' };
@@ -296,7 +301,14 @@ export function sanitizeLocalPbStore(raw) {
   const clean = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
 
-  for (const courseId of VALID_COURSES) {
+  const validKeys = Object.keys(raw).filter((k) => isValidCourseId(k));
+  const permanentKeys = validKeys.filter((k) => VALID_COURSES.includes(k));
+  const dailyKeys = validKeys
+    .filter((k) => DAILY_COURSE_REGEX.test(k))
+    .sort()
+    .slice(-14);
+
+  for (const courseId of [...permanentKeys, ...dailyKeys]) {
     const courseRaw = raw[courseId];
     if (!courseRaw || typeof courseRaw !== 'object' || Array.isArray(courseRaw)) continue;
     for (const carKey of VALID_CARS) {
@@ -325,7 +337,7 @@ export function sanitizeLocalPbStore(raw) {
 
 export function recordLocalPersonalBest(store, { courseId, carKey, time, driftScore, weather }) {
   const nextStore = sanitizeLocalPbStore(store);
-  if (!VALID_COURSES.includes(courseId) || !VALID_CARS.includes(carKey)) {
+  if (!isValidCourseId(courseId) || !VALID_CARS.includes(carKey)) {
     return { store: nextStore, improvedTime: false, improvedDrift: false, bestTime: null, bestDrift: 0 };
   }
   const cleanTime = Math.round(Number(time) * 1000) / 1000;
@@ -513,7 +525,7 @@ export function validateCourseGhostPayload(payload) {
   if (typeof ownerId !== 'string' || ownerId.length < 1 || ownerId.length > 128 || !ID_REGEX.test(ownerId)) {
     return { valid: false, reason: 'Invalid ownerId' };
   }
-  if (!VALID_COURSES.includes(courseId)) return { valid: false, reason: 'Invalid courseId' };
+  if (!isValidCourseId(courseId)) return { valid: false, reason: 'Invalid courseId' };
   if (!VALID_CARS.includes(carKey)) return { valid: false, reason: 'Invalid carKey' };
   if (typeof driverName !== 'string' || driverName.length < 1 || driverName.length > DRIVER_NAME_MAX || !DRIVER_NAME_REGEX.test(driverName)) {
     return { valid: false, reason: 'Invalid driverName' };
@@ -933,7 +945,7 @@ export function validateRunReplayPayload(payload) {
   if (typeof ownerId !== 'string' || ownerId.length < 1 || ownerId.length > 128 || !ID_REGEX.test(ownerId)) {
     return { valid: false, reason: 'Invalid ownerId' };
   }
-  if (!VALID_COURSES.includes(courseId)) return { valid: false, reason: 'Invalid courseId' };
+  if (!isValidCourseId(courseId)) return { valid: false, reason: 'Invalid courseId' };
   if (!VALID_CARS.includes(carKey)) return { valid: false, reason: 'Invalid carKey' };
   if (typeof driverName !== 'string' || driverName.length < 1 || driverName.length > DRIVER_NAME_MAX || !DRIVER_NAME_REGEX.test(driverName)) {
     return { valid: false, reason: 'Invalid driverName' };

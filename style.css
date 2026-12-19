@@ -73,6 +73,7 @@ input:focus-visible {
 
 .amber-txt { color: var(--amber); }
 .cyan-txt { color: var(--cyan); }
+.emerald-txt { color: var(--emerald); }
 
 /* Keep background clean behind initial title modal & during replay */
 body[data-state="title"] #hud,
@@ -156,6 +157,10 @@ body[data-gfx="low"] .replay-key-hud {
   border-color: var(--cyan-border);
 }
 
+.telemetry-card.daily-border {
+  border-color: rgba(16, 185, 129, 0.55);
+}
+
 .mode-badge {
   font-size: 11px;
   font-weight: 700;
@@ -168,6 +173,10 @@ body[data-gfx="low"] .replay-key-hud {
 .mode-badge.unlimited {
   color: var(--cyan);
   margin-bottom: 3px;
+}
+
+.mode-badge.daily {
+  color: var(--emerald);
 }
 
 .hud-atmo {
@@ -240,6 +249,10 @@ body[data-gfx="low"] .replay-key-hud {
 
 .stat-val.highlight {
   color: var(--amber);
+}
+
+.stat-val.emerald {
+  color: var(--emerald);
 }
 
 .stat-val.cyan {
@@ -860,22 +873,24 @@ body[data-gfx="low"] .replay-key-hud {
   line-height: 1.4;
 }
 
-/* MODE CARDS (EXACT ORIGINAL 2-COL PLACEMENT) */
+/* MODE CARDS (3-COL WITH TIME-ATTACK, DAILY MAP, UNLIMITED) */
 .mode-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .mode-card {
   width: 100%;
+  display: flex;
+  flex-direction: column;
   text-align: left;
   color: var(--text-primary);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 13px 15px;
+  padding: 12px 13px;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
@@ -890,18 +905,30 @@ body[data-gfx="low"] .replay-key-hud {
   background: rgba(245, 158, 11, 0.08);
 }
 
+.mode-card.selected-daily {
+  border-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.09);
+}
+
 .mode-card.selected-unlim {
   border-color: var(--cyan);
   background: rgba(56, 189, 248, 0.08);
 }
 
 .mc-tag {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--amber);
   margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mode-card.daily-card .mc-tag {
+  color: var(--emerald);
 }
 
 .mode-card.unlim-card .mc-tag {
@@ -910,7 +937,7 @@ body[data-gfx="low"] .replay-key-hud {
 
 .mc-title {
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 800;
   font-style: italic;
   letter-spacing: 0.03em;
@@ -919,26 +946,92 @@ body[data-gfx="low"] .replay-key-hud {
 }
 
 .mc-body {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   line-height: 1.4;
   margin-bottom: 9px;
+  flex: 1;
 }
 
 .mc-record {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   padding-top: 7px;
   display: flex;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .mc-record strong {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  margin-left: 4px;
+  margin-left: 3px;
+}
+
+.daily-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.48);
+}
+
+.daily-banner-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.daily-banner-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--emerald);
+}
+
+.daily-banner-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.daily-banner-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.daily-banner-timer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.daily-timer-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.daily-timer-val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--emerald);
 }
 
 /* COURSE, GARAGE, WEATHER & PACE NOTES (EXACT ORIGINAL PLACING) */
@@ -1247,7 +1340,7 @@ body[data-gfx="low"] .replay-key-hud {
 
 .lb-course-bar {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   gap: 6px;
   margin-bottom: 12px;
 }
@@ -1274,6 +1367,17 @@ body[data-gfx="low"] .replay-key-hud {
   border-color: var(--amber);
   background: var(--amber-soft);
   color: #fde68a;
+}
+
+.lb-course-btn.daily-course-btn {
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.lb-course-btn.daily-course-btn.active {
+  border-color: var(--emerald);
+  background: var(--emerald-soft);
+  color: #a7f3d0;
 }
 
 .lb-car-summary {
@@ -1602,6 +1706,12 @@ body[data-gfx="low"] .replay-key-hud {
   color: var(--ink-on-amber);
 }
 
+.start-btn.emerald-btn {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: var(--ink-on-amber);
+}
+
 .start-btn:hover {
   background: var(--amber-hover);
   border-color: var(--amber-hover);
@@ -1610,6 +1720,11 @@ body[data-gfx="low"] .replay-key-hud {
 .start-btn.cyan-btn:hover {
   background: #7dd3fc;
   border-color: #7dd3fc;
+}
+
+.start-btn.emerald-btn:hover {
+  background: #34d399;
+  border-color: #34d399;
 }
 
 .start-btn:active {
@@ -1875,8 +1990,14 @@ body[data-gfx="low"] .replay-key-hud {
 }
 
 @media (max-width: 960px) {
+  .mode-grid {
+    grid-template-columns: 1fr;
+  }
   .setup-row {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .lb-course-bar {
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 

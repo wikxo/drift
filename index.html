@@ -147,11 +147,23 @@
             <div class="mc-tag" id="taCardTag">Mt. Akina &middot; AE86 Ghost</div>
             <div class="mc-title">TIME-ATTACK</div>
             <div class="mc-body">
-              Race iconic Touge &amp; GP courses against your PB and #1 World Record Ghosts with live split deltas, local bests, and online rankings.
+              Race iconic Touge &amp; GP courses against your PB and #1 World Record Ghosts with live split deltas and online rankings.
             </div>
             <div class="mc-record">
               <span><span id="ovCarBestLbl">AE86 Best</span> <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
-              <span>Course Drift <strong id="ovBestTaScore">0</strong></span>
+              <span>Drift <strong id="ovBestTaScore">0</strong></span>
+            </div>
+          </button>
+
+          <button type="button" class="mode-card daily-card" id="cardDaily" aria-pressed="false">
+            <div class="mc-tag" id="dailyCardTag">Daily Map &middot; Today</div>
+            <div class="mc-title">DAILY MAP</div>
+            <div class="mc-body" id="dailyCardBody">
+              One brand-new seeded track every day. Drill it repeatedly with R for the best time before the map changes at 00:00 UTC.
+            </div>
+            <div class="mc-record">
+              <span><span id="ovDailyCarBestLbl">AE86 Best</span> <strong id="ovDailyBestTime" class="emerald-txt">--:--.--</strong></span>
+              <span>Next <strong id="ovDailyCountdown">--:--:--</strong></span>
             </div>
           </button>
 
@@ -159,13 +171,26 @@
             <div class="mc-tag">Procedural Sudden-Death</div>
             <div class="mc-title">UNLIMITED SHUFFLE</div>
             <div class="mc-body">
-              Endless chained mountain sectors with dynamic Dusk-to-Dawn weather shifts (Rain, Fog, Night). Heavy barrier impacts end the run.
+              Endless chained mountain sectors with dynamic Dusk-to-Dawn weather shifts (Rain, Fog, Night). Heavy impacts end the run.
             </div>
             <div class="mc-record">
               <span>High Score <strong id="ovHighScore" class="cyan-txt">0</strong></span>
-              <span>Max Sectors <strong id="ovMaxSectors">0</strong></span>
+              <span>Sectors <strong id="ovMaxSectors">0</strong></span>
             </div>
           </button>
+        </div>
+
+        <!-- DAILY MAP ACTIVE STAGE BANNER -->
+        <div class="daily-banner hidden" id="dailyBanner">
+          <div class="daily-banner-main">
+            <span class="daily-banner-kicker" id="dailyBannerDate">TODAY&apos;S MAP</span>
+            <strong class="daily-banner-title" id="dailyBannerTitle">DAILY STAGE</strong>
+            <span class="daily-banner-meta" id="dailyBannerMeta">Technical Touge &middot; 7 Sectors</span>
+          </div>
+          <div class="daily-banner-timer">
+            <span class="daily-timer-lbl">Next Map In</span>
+            <strong class="daily-timer-val" id="dailyBannerCountdown">--:--:--</strong>
+          </div>
         </div>
 
         <!-- TIME-ATTACK COURSE SELECTOR -->

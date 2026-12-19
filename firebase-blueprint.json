@@ -14,9 +14,10 @@
         },
         "courseId": {
           "type": "string",
-          "description": "Course identifier.",
-          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
-          "maxLength": 20
+          "description": "Course identifier (permanent circuit or DAILY_YYYYMMDD daily map).",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^(AKINA|IROHAZAKA|USUI|NURBURGRING|SPA|SUZUKA|DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))$"
         },
         "carKey": {
           "type": "string",
@@ -87,9 +88,10 @@
         },
         "courseId": {
           "type": "string",
-          "description": "Course identifier.",
-          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
-          "maxLength": 20
+          "description": "Course identifier (permanent circuit or DAILY_YYYYMMDD daily map).",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^(AKINA|IROHAZAKA|USUI|NURBURGRING|SPA|SUZUKA|DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))$"
         },
         "carKey": {
           "type": "string",
@@ -166,9 +168,10 @@
         },
         "courseId": {
           "type": "string",
-          "description": "Course identifier.",
-          "enum": ["AKINA", "IROHAZAKA", "USUI", "NURBURGRING", "SPA", "SUZUKA"],
-          "maxLength": 20
+          "description": "Course identifier (permanent circuit or DAILY_YYYYMMDD daily map).",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^(AKINA|IROHAZAKA|USUI|NURBURGRING|SPA|SUZUKA|DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))$"
         },
         "carKey": {
           "type": "string",
