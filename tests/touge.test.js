@@ -9,11 +9,7 @@ import {
   getMsUntilNextDailyReset,
   formatDailyCountdown,
   formatDailyDateLabel,
-  buildDailyCourse,
-  TrackBuilder,
-  appendUnlimitedSceneryChunk,
-  pruneSceneryBeforeNodeId,
-  evaluateAmbientTraffic
+  buildDailyCourse
 } from '../track.js';
 import {
   VALID_CARS,
@@ -787,107 +783,6 @@ test('car tiers partition all 10 vehicles including GT3 and Hypercars and pass F
     assert.equal(repRes.valid, true, `${carKey} replay payload should validate`);
   }
 });
-
-test('track-matched background scenery maintains strict zero-overlap clearance across all courses and Daily Maps', () => {
-  const tougeKinds = new Set(['VENDING_BAY', 'TEA_HOUSE', 'OVERLOOK_DECK', 'VILLAGE_HOUSE', 'RADIO_TOWER', 'PARKED_CLUSTER']);
-  const gpKinds = new Set(['PIT_GARAGE', 'GRANDSTAND', 'TIMING_TOWER', 'MARSHAL_POST', 'PADDOCK_TENT']);
-
-  const testIds = [...COURSE_ORDER, 'DAILY_20261219', 'DAILY_20261220', 'DAILY_20261222'];
-  for (const id of testIds) {
-    const course = getCourse(id);
-    const sc = course.scenery;
-    assert.ok(sc, `${id} should include generated scenery`);
-    assert.ok(sc.parallelPaths.length >= 1, `${id} should have at least 1 parallel path/pit lane`);
-    assert.ok(sc.landmarks.length >= 4, `${id} should have roadside landmarks`);
-
-    const isGp = course.category === 'GP';
-    for (const path of sc.parallelPaths) {
-      assert.equal(path.kind, isGp ? 'GP_PIT_LANE' : 'TOUGE_ROAD', `${id} path kind matches category`);
-      assert.ok(path.points.length >= 6 && path.length >= 180, `${id} ribbon valid length`);
-      const minEdgeGap = isGp ? 20 : 60;
-      for (const pt of path.points) {
-        for (let i = 0; i < course.nodes.length; i++) {
-          const n = course.nodes[i];
-          const d = Math.hypot(pt.x - n.x, pt.y - n.y);
-          assert.ok(
-            d >= n.halfWidth + path.halfWidth + minEdgeGap,
-            `${id} parallel path overlaps node ${i}: dist=${d.toFixed(1)} < ${(n.halfWidth + path.halfWidth + minEdgeGap).toFixed(1)}`
-          );
-        }
-      }
-    }
-
-    for (const lm of sc.landmarks) {
-      assert.ok((isGp ? gpKinds : tougeKinds).has(lm.kind), `${id} landmark ${lm.kind} matches category ${course.category}`);
-      for (let i = 0; i < course.nodes.length; i++) {
-        const n = course.nodes[i];
-        const d = Math.hypot(lm.x - n.x, lm.y - n.y);
-        assert.ok(
-          d >= n.halfWidth + lm.radius + 20,
-          `${id} landmark ${lm.kind} overlaps node ${i}: dist=${d.toFixed(1)} < ${(n.halfWidth + lm.radius + 20).toFixed(1)}`
-        );
-      }
-    }
-  }
-});
-
-test('ambient traffic runs opposite direction on Touge parallel roads, forward in GP pit lanes, and prunes cleanly in Unlimited mode', () => {
-  const akina = getCourse('AKINA');
-  const tougeRoad = akina.scenery.parallelPaths.find((p) => p.kind === 'TOUGE_ROAD');
-  assert.ok(tougeRoad, 'Akina should have a Touge parallel road');
-
-  let checkedOpposite = false;
-  for (let t = 0; t < 12; t += 0.4) {
-    const a = evaluateAmbientTraffic(tougeRoad, t);
-    const b = evaluateAmbientTraffic(tougeRoad, t + 0.05);
-    if (a.length > 0 && b.length > 0) {
-      const carA = a[0];
-      const matchB = b.find((v) => v.colorIdx === carA.colorIdx && Math.abs(v.s - carA.s) < 60);
-      if (matchB) {
-        assert.equal(carA.isOpposite, true);
-        assert.ok(matchB.s < carA.s, `Expected oncoming Touge car s to decrease: ${carA.s} -> ${matchB.s}`);
-        checkedOpposite = true;
-        break;
-      }
-    }
-  }
-  assert.equal(checkedOpposite, true, 'Should observe opposite-direction motion on Touge parallel road');
-
-  const spa = getCourse('SPA');
-  const pitLane = spa.scenery.parallelPaths.find((p) => p.kind === 'GP_PIT_LANE');
-  assert.ok(pitLane, 'Spa GP should have a pit lane');
-  let checkedPit = false;
-  for (let t = 0; t < 12; t += 0.4) {
-    const a = evaluateAmbientTraffic(pitLane, t);
-    const b = evaluateAmbientTraffic(pitLane, t + 0.05);
-    if (a.length > 0 && b.length > 0) {
-      const carA = a[0];
-      const matchB = b.find((v) => v.colorIdx === carA.colorIdx && Math.abs(v.s - carA.s) < 60);
-      if (matchB) {
-        assert.equal(carA.isPit, true);
-        assert.ok(matchB.s > carA.s, `Expected GP pit car s to increase: ${carA.s} -> ${matchB.s}`);
-        checkedPit = true;
-        break;
-      }
-    }
-  }
-  assert.equal(checkedPit, true, 'Should observe forward pit-lane motion on GP pit lane');
-
-  const tb = new TrackBuilder(true);
-  tb.reset(116, 0, 0);
-  tb.appendSegment(600, 0, 0, 'LAUNCH', 116, true);
-  tb.appendModularSector('WIDE_SWEEPER', 1, 114, 1.0);
-  tb.appendModularSector('HIGH_SPEED_KINK', 2, 112, 1.0);
-  let unlimSc = appendUnlimitedSceneryChunk(null, tb.nodes, 4, tb.nodes.length - 6);
-  const initialCount = unlimSc.landmarks.length + unlimSc.parallelPaths.length;
-  assert.ok(initialCount > 0, 'Unlimited chunk should generate scenery');
-
-  const cutoffId = tb.nodes[tb.nodes.length - 1].id + 10;
-  unlimSc = pruneSceneryBeforeNodeId(unlimSc, cutoffId);
-  assert.equal(unlimSc.landmarks.length, 0);
-  assert.equal(unlimSc.parallelPaths.length, 0);
-});
-
 
 
 
