@@ -52,6 +52,14 @@ import {
   sampleReplayFrame,
   computeReplayCamera
 } from '../leaderboard.js';
+import {
+  createCarStatus,
+  getActiveWheelKeys,
+  applyImpactDamage,
+  stepCarStatusThermals,
+  getTireTempGripFactor,
+  computeDamageEffects
+} from '../damage.js';
 
 const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
 
@@ -838,6 +846,153 @@ test('online leaderboard categorizes records, filters, and table standings by ca
   assert.deepEqual(gt3Only[0].rows.map((r) => r.carKey), ['AMGGT3', 'GT3RS']);
   assert.equal(gt3Only[0].rows[0].isTierRecord, false);
   assert.equal(gt3Only[0].rows[1].isTierRecord, true);
+});
+
+test('localized impact damage maps accurately to front-left, rear-right, and side zones', () => {
+  const flStatus = createCarStatus(false);
+  const flHit = applyImpactDamage(flStatus, {
+    localX: 22,
+    localY: -11,
+    halfLen: 22,
+    halfWid: 11,
+    vNorm: 140
+  }, { isGT3: true, downforce: 750 });
+
+  assert.equal(flHit.damaged, true);
+  assert.equal(flHit.zone, 'FL');
+  assert.ok(flStatus.parts.frontAero < 1, 'frontAero should take damage on FL hit');
+  assert.ok(flStatus.parts.fenderL < 1, 'fenderL should take damage on FL hit');
+  assert.ok(flStatus.parts.radiator < 1, 'radiator should take damage on FL hit');
+  assert.ok(flStatus.wheels.fl.health < 1 && flStatus.wheels.fl.susp < 1, 'FL wheel & susp should take damage');
+  assert.equal(flStatus.parts.rearAero, 1, 'rearAero should remain untouched on FL hit');
+  assert.equal(flStatus.parts.fenderR, 1, 'fenderR should remain untouched on FL hit');
+  assert.equal(flStatus.wheels.rr.health, 1, 'RR wheel should remain untouched on FL hit');
+
+  const rrStatus = createCarStatus(false);
+  const rrHit = applyImpactDamage(rrStatus, {
+    localX: -22,
+    localY: 11,
+    halfLen: 22,
+    halfWid: 11,
+    vNorm: 140
+  }, { isGT3: true, downforce: 750 });
+
+  assert.equal(rrHit.damaged, true);
+  assert.equal(rrHit.zone, 'RR');
+  assert.ok(rrStatus.parts.rearAero < 1, 'rearAero should take damage on RR hit');
+  assert.ok(rrStatus.parts.fenderR < 1, 'fenderR should take damage on RR hit');
+  assert.ok(rrStatus.parts.gearbox < 1, 'gearbox should take damage on RR hit');
+  assert.ok(rrStatus.wheels.rr.health < 1 && rrStatus.wheels.rr.susp < 1, 'RR wheel & susp should take damage');
+  assert.equal(rrStatus.parts.frontAero, 1, 'frontAero should remain untouched on RR hit');
+  assert.equal(rrStatus.parts.fenderL, 1, 'fenderL should remain untouched on RR hit');
+  assert.equal(rrStatus.wheels.fl.health, 1, 'FL wheel should remain untouched on RR hit');
+});
+
+test('part-specific aero and fender loss produces distinct downforce and handling behavior', () => {
+  const gt3Spec = { isGT3: true, downforce: 780 };
+  const cleanFx = computeDamageEffects(createCarStatus(false), gt3Spec);
+  assert.equal(cleanFx.totalDownforcePct, 100);
+  assert.equal(cleanFx.aeroBalance, 'BALANCED');
+  assert.equal(cleanFx.steerPull, 0);
+
+  // Front wing / splitter broken off -> understeer & front downforce loss
+  const frontLost = createCarStatus(false);
+  frontLost.parts.frontAero = 0;
+  frontLost.detached.frontAero = true;
+  const frontFx = computeDamageEffects(frontLost, gt3Spec);
+  assert.ok(frontFx.frontDownforceMult < 0.25, 'front downforce should drop sharply');
+  assert.equal(frontFx.rearDownforceMult, 1, 'rear downforce should stay full');
+  assert.ok(frontFx.turnRateMult < cleanFx.turnRateMult - 0.15, 'losing front aero should induce understeer');
+  assert.equal(frontFx.aeroBalance, 'UNDERSTEER');
+  assert.equal(frontFx.oversteerAdd, cleanFx.oversteerAdd, 'front aero loss alone should not add rear oversteer');
+
+  // Rear wing broken off -> oversteer & rear downforce loss
+  const rearLost = createCarStatus(false);
+  rearLost.parts.rearAero = 0;
+  rearLost.detached.rearAero = true;
+  const rearFx = computeDamageEffects(rearLost, gt3Spec);
+  assert.ok(rearFx.rearDownforceMult < 0.25, 'rear downforce should drop sharply');
+  assert.equal(rearFx.frontDownforceMult, 1, 'front downforce should stay full');
+  assert.ok(rearFx.rearStabilityMult < cleanFx.rearStabilityMult - 0.25, 'losing rear wing should loosen rear stability');
+  assert.ok(rearFx.oversteerAdd > 0.25, 'losing rear wing should add high-speed oversteer');
+  assert.equal(rearFx.aeroBalance, 'OVERSTEER');
+  assert.ok(rearFx.aeroBrakeMult < frontFx.aeroBrakeMult, 'rear aero loss reduces aero braking more than front');
+
+  // Left vs Right broken fender -> asymmetric drag, downforce loss, and opposite directional yaw pull
+  const leftFenderLost = createCarStatus(false);
+  leftFenderLost.parts.fenderL = 0;
+  leftFenderLost.detached.fenderL = true;
+  const leftFx = computeDamageEffects(leftFenderLost, gt3Spec);
+  assert.ok(leftFx.totalDownforcePct < 90, 'broken left fender should reduce total downforce');
+  assert.ok(leftFx.dragMult > 1.15, 'broken left fender should increase drag');
+  assert.ok(leftFx.steerPull < -0.1, 'broken left fender should pull steering left');
+  assert.equal(leftFx.aeroBalance, 'PULL LEFT');
+
+  const rightFenderLost = createCarStatus(false);
+  rightFenderLost.parts.fenderR = 0;
+  rightFenderLost.detached.fenderR = true;
+  const rightFx = computeDamageEffects(rightFenderLost, gt3Spec);
+  assert.ok(rightFx.steerPull > 0.1, 'broken right fender should pull steering right');
+  assert.equal(rightFx.aeroBalance, 'PULL RIGHT');
+  assert.ok(Math.abs(leftFx.steerPull + rightFx.steerPull) < 1e-6, 'left and right fender pull should be symmetric');
+});
+
+test('wheels, blown tires, tire temperature bell curve, and BeamNG radiator overheating work accurately', () => {
+  // AC Tire temperature bell curve: optimal (65-98C) > cold (30C) and overheated (130C)
+  const coldGrip = getTireTempGripFactor(30);
+  const optGrip = getTireTempGripFactor(82);
+  const hotGrip = getTireTempGripFactor(130);
+  assert.ok(optGrip > coldGrip, 'optimal tire temp should grip better than cold tires');
+  assert.ok(optGrip > hotGrip, 'optimal tire temp should grip better than overheated tires');
+
+  // Blown tire & bent suspension
+  const status = createCarStatus(false);
+  status.wheels.fl.health = 0.05;
+  status.wheels.fl.blown = true;
+  status.wheels.fl.susp = 0.35;
+  const blownFx = computeDamageEffects(status, { downforce: 300 });
+  assert.deepEqual(blownFx.rimSparkWheels, ['fl']);
+  assert.ok(blownFx.latGripMult < 0.88, 'blown FL tire should drop lateral grip');
+  assert.ok(blownFx.dragMult > 1.15, 'blown tire should add rolling drag');
+  assert.ok(blownFx.wobble > 0.4, 'blown tire + bent suspension should induce steering wobble');
+  assert.ok(blownFx.steerPull < -0.3, 'damaged FL wheel/susp should pull strongly left');
+
+  // BeamNG radiator leak -> engine overheating under throttle -> steam & power cut
+  const heatStatus = createCarStatus(false);
+  heatStatus.parts.radiator = 0.20;
+  for (let i = 0; i < 60; i++) {
+    stepCarStatusThermals(heatStatus, {
+      speed: 450,
+      maxSpeed: 800,
+      slipAngle: 0.25,
+      steer: 0.5,
+      throttle: 1,
+      braking: false,
+      handbrake: false,
+      wetness: 0
+    }, 0.2);
+  }
+  assert.ok(heatStatus.engineTemp > 112, `damaged radiator should overheat engine (got ${heatStatus.engineTemp.toFixed(1)}C)`);
+  assert.ok(heatStatus.wheels.rl.temp > 65, 'drifting should warm rear tires');
+  assert.ok(heatStatus.wheels.rl.wear > 0, 'sustained drifting should accumulate tread wear');
+
+  const heatFx = computeDamageEffects(heatStatus, {});
+  assert.ok(heatFx.steamIntensity > 0.4, 'overheating radiator should emit hood steam');
+  assert.ok(heatFx.powerMult < 0.90, 'overheated engine should lose power');
+
+  // MotoGP 2-wheel status tracks only fl and rl wheels cleanly
+  const bike = createCarStatus(true);
+  assert.deepEqual(getActiveWheelKeys(bike), ['fl', 'rl']);
+  const bikeHit = applyImpactDamage(bike, {
+    localX: 16,
+    localY: 5,
+    halfLen: 16,
+    halfWid: 5,
+    vNorm: 200
+  }, { isBike: true });
+  assert.equal(bikeHit.damaged, true);
+  assert.ok(bike.wheels.fl.health < 1, 'bike front-right impact should damage single front wheel (fl)');
+  assert.equal(bike.wheels.fr.health, 1, 'unused bike fr wheel should stay untouched');
 });
 
 
