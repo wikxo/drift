@@ -2954,6 +2954,7 @@ function getCarGhostStorageKey(courseId, carKey) {
               localY: hitCorner.localY,
               vNorm,
               scrapeSpeed: preImpactSpeed,
+              impactSpeedKmh: preImpactSpeed * 0.245,
               halfLen: spec.halfLen,
               halfWid: spec.halfWid,
               isBike: Boolean(spec.isBike)

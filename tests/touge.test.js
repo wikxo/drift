@@ -54,6 +54,7 @@ import {
 } from '../leaderboard.js';
 import {
   FIRE_FAIL_SECONDS,
+  FIRE_SPEED_KMH_THRESHOLD,
   createCarStatus,
   getActiveWheelKeys,
   applyImpactDamage,
@@ -996,66 +997,113 @@ test('wheels, blown tires, tire temperature bell curve, and BeamNG radiator over
   assert.equal(bike.wheels.fr.health, 1, 'unused bike fr wheel should stay untouched');
 });
 
-test('severe damage or overheat ignites engine fire and fails run after 10 seconds', () => {
+test('fire only ignites on total car destruction or 300+ km/h wall slam and fails run after 10 seconds', () => {
   assert.equal(FIRE_FAIL_SECONDS, 10.0);
-  const st = createCarStatus(false);
-  assert.equal(st.onFire, false);
-  assert.equal(st.burnedOut, false);
-  assert.equal(st.fireRemaining, 10.0);
+  assert.equal(FIRE_SPEED_KMH_THRESHOLD, 300);
 
-  // Repeated heavy nose/front-left impacts should ignite the car
-  let ignited = false;
-  for (let i = 0; i < 4 && !ignited; i++) {
-    const res = applyImpactDamage(st, {
+  // 1. Moderate bumps / 3 normal touge hits at ~150 km/h must NOT catch fire prematurely
+  const normal = createCarStatus(false);
+  for (let i = 0; i < 3; i++) {
+    const res = applyImpactDamage(normal, {
       localX: 22,
       localY: -9,
       halfLen: 22,
       halfWid: 11,
-      vNorm: 185
+      vNorm: 150,
+      impactSpeedKmh: 155
     }, { isGT3: true, downforce: 750 });
-    if (res.ignitedFire) ignited = true;
+    assert.equal(res.ignitedFire, false, `moderate bump #${i + 1} should not ignite fire`);
   }
-  assert.equal(ignited, true, 'severe cumulative impacts should ignite an engine fire');
-  assert.equal(st.onFire, true);
-  assert.equal(st.fireRemaining, 10.0);
+  assert.equal(normal.onFire, false, 'normal touge bumps should not cause premature engine fire');
+
+  // 2. Light glancing scrape even at 315 km/h must NOT ignite, but a full-speed 300+ km/h wall slam DOES
+  const fastCar = createCarStatus(false);
+  const graze = applyImpactDamage(fastCar, {
+    localX: 0,
+    localY: -11,
+    halfLen: 22,
+    halfWid: 11,
+    vNorm: 65,
+    impactSpeedKmh: 315
+  }, { isHyper: true, downforce: 900 });
+  assert.equal(graze.ignitedFire, false, 'glancing wall graze at 315 km/h should not immediately ignite');
+  assert.equal(fastCar.onFire, false);
+
+  const slam = applyImpactDamage(fastCar, {
+    localX: 22,
+    localY: -8,
+    halfLen: 22,
+    halfWid: 11,
+    vNorm: 265,
+    impactSpeedKmh: 315
+  }, { isHyper: true, downforce: 900 });
+  assert.equal(slam.ignitedFire, true, '300+ km/h full-speed wall slam should immediately ignite fire');
+  assert.equal(fastCar.onFire, true);
+  assert.equal(fastCar.fireRemaining, 10.0);
+
+  // 3. Entire car wrecked across all parts also ignites fire and burns out at 10.0s
+  const wrecked = createCarStatus(false);
+  wrecked.parts.frontAero = 0;
+  wrecked.detached.frontAero = true;
+  wrecked.parts.rearAero = 0;
+  wrecked.detached.rearAero = true;
+  wrecked.parts.fenderL = 0;
+  wrecked.detached.fenderL = true;
+  wrecked.parts.fenderR = 0.1;
+  wrecked.parts.radiator = 0.15;
+  wrecked.parts.engine = 0.30;
+  for (const wk of ['fl', 'fr', 'rl', 'rr']) {
+    wrecked.wheels[wk].health = 0.2;
+    wrecked.wheels[wk].susp = 0.25;
+  }
+  const finalBlow = applyImpactDamage(wrecked, {
+    localX: -22,
+    localY: 9,
+    halfLen: 22,
+    halfWid: 11,
+    vNorm: 145,
+    impactSpeedKmh: 160
+  }, { isGT3: true, downforce: 750 });
+  assert.equal(finalBlow.ignitedFire, true, 'wrecking the entire car should ignite fire');
+  assert.equal(wrecked.onFire, true);
 
   // Mid-burn (5s elapsed): still alive with ~5.0s remaining, elevated fireIntensity, reduced power
   let burnedOutTriggered = false;
   for (let i = 0; i < 50; i++) {
-    const tRes = stepCarStatusThermals(st, { speed: 320, maxSpeed: 800, throttle: 1, slipAngle: 0, steer: 0 }, 0.1);
+    const tRes = stepCarStatusThermals(wrecked, { speed: 320, maxSpeed: 800, throttle: 1, slipAngle: 0, steer: 0 }, 0.1);
     if (tRes.burnedOutNow) burnedOutTriggered = true;
   }
   assert.equal(burnedOutTriggered, false, 'car should not burn out after only 5 seconds');
-  assert.ok(Math.abs(st.fireRemaining - 5.0) < 0.05, `expected ~5.0s remaining, got ${st.fireRemaining}`);
-  const midFx = computeDamageEffects(st, {});
+  assert.ok(Math.abs(wrecked.fireRemaining - 5.0) < 0.05, `expected ~5.0s remaining, got ${wrecked.fireRemaining}`);
+  const midFx = computeDamageEffects(wrecked, {});
   assert.equal(midFx.onFire, true);
   assert.equal(midFx.burnedOut, false);
   assert.ok(midFx.fireIntensity > 0.65, 'fire intensity should ramp up mid-burn');
   assert.ok(midFx.powerMult < 0.72, 'active fire should noticeably cut engine power');
 
-  // Remaining 5s: triggers burnedOutNow exactly at 10 seconds and cuts power to 0
+  // Remaining 5s: triggers burnedOutNow at 10 seconds and cuts power to 0
   for (let i = 0; i < 52 && !burnedOutTriggered; i++) {
-    const tRes = stepCarStatusThermals(st, { speed: 320, maxSpeed: 800, throttle: 1, slipAngle: 0, steer: 0 }, 0.1);
+    const tRes = stepCarStatusThermals(wrecked, { speed: 320, maxSpeed: 800, throttle: 1, slipAngle: 0, steer: 0 }, 0.1);
     if (tRes.burnedOutNow) burnedOutTriggered = true;
   }
   assert.equal(burnedOutTriggered, true, 'fire should trigger burnout run failure at 10 seconds');
-  assert.equal(st.burnedOut, true);
-  assert.equal(st.fireRemaining, 0);
-  const deadFx = computeDamageEffects(st, {});
+  assert.equal(wrecked.burnedOut, true);
+  assert.equal(wrecked.fireRemaining, 0);
+  const deadFx = computeDamageEffects(wrecked, {});
   assert.equal(deadFx.burnedOut, true);
   assert.equal(deadFx.powerMult, 0, 'burned out engine should produce zero power');
 
-  // Sustained critical overheating also ignites fire
+  // 4. Sustained critical overheating only ignites once engine is cooked near failure
   const hot = createCarStatus(false);
-  hot.parts.radiator = 0.05;
-  hot.parts.engine = 0.50;
-  hot.engineTemp = 123.5;
+  hot.parts.radiator = 0.02;
+  hot.parts.engine = 0.17;
+  hot.engineTemp = 133.5;
   let overheatIgnited = false;
   for (let i = 0; i < 15 && !overheatIgnited; i++) {
     const tRes = stepCarStatusThermals(hot, { speed: 200, maxSpeed: 800, throttle: 1, slipAngle: 0, steer: 0 }, 0.2);
     if (tRes.ignitedNow) overheatIgnited = true;
   }
-  assert.equal(overheatIgnited, true, 'critical engine overheat should ignite fire');
+  assert.equal(overheatIgnited, true, 'extreme overheat on a ruined engine should ignite fire');
   assert.equal(hot.onFire, true);
 });
 

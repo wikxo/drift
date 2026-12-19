@@ -5,6 +5,7 @@
 
 export const DAMAGE_STORAGE_KEY = 'touge_damage_sim_v1';
 export const FIRE_FAIL_SECONDS = 10.0;
+export const FIRE_SPEED_KMH_THRESHOLD = 300;
 
 const WHEEL_KEYS_CAR = ['fl', 'fr', 'rl', 'rr'];
 const WHEEL_KEYS_BIKE = ['fl', 'rl'];
@@ -153,9 +154,12 @@ export function applyImpactDamage(status, impact, spec = {}) {
 
   // Aero fragility: open-wheel F1 & track-aero GT3/Hypercars lose wings easier on hard hits
   const aeroFragility = spec.isF1 ? 1.38 : ((spec.isHyper || spec.isGT3) ? 1.16 : 0.94);
+  const impactSpeedKmh = Number(impact.impactSpeedKmh) > 0
+    ? Number(impact.impactSpeedKmh)
+    : (scrapeSpeed * 0.245);
   const hitForce = isScrapeOnly
     ? Math.min(0.11, ((scrapeSpeed - 110) / 900) * 0.065)
-    : Math.min(1.65, Math.pow(Math.max(0, vNorm - 20) / 118, 1.24));
+    : Math.min(1.65, Math.pow(Math.max(0, vNorm - 22) / 140, 1.24));
 
   if (hitForce <= 0.008) return result;
 
@@ -198,28 +202,28 @@ export function applyImpactDamage(status, impact, spec = {}) {
   // Determine exact impact zone & distribute localized damage
   if (isFront) {
     result.zone = isLeft ? 'FL' : (isRight ? 'FR' : 'FRONT');
-    damagePart('frontAero', hitForce * 0.48 * aeroFragility);
-    damagePart('radiator', hitForce * (isScrapeOnly ? 0.08 : 0.36));
-    damagePart('engine', hitForce * (isScrapeOnly ? 0.04 : 0.20));
-    damagePart('brakes', hitForce * 0.16);
+    damagePart('frontAero', hitForce * 0.46 * aeroFragility);
+    damagePart('radiator', hitForce * (isScrapeOnly ? 0.05 : 0.22));
+    damagePart('engine', hitForce * (isScrapeOnly ? 0.02 : 0.11));
+    damagePart('brakes', hitForce * 0.14);
 
     if (isLeft) {
-      damagePart('fenderL', hitForce * 0.46);
-      damageWheel('fl', hitForce * 0.44, hitForce * 0.40);
+      damagePart('fenderL', hitForce * 0.44);
+      damageWheel('fl', hitForce * 0.40, hitForce * 0.36);
     } else if (isRight) {
-      damagePart('fenderR', hitForce * 0.46);
-      damageWheel(isBike ? 'fl' : 'fr', hitForce * 0.44, hitForce * 0.40);
+      damagePart('fenderR', hitForce * 0.44);
+      damageWheel(isBike ? 'fl' : 'fr', hitForce * 0.40, hitForce * 0.36);
     } else {
-      damagePart('fenderL', hitForce * 0.24);
-      damagePart('fenderR', hitForce * 0.24);
-      damageWheel('fl', hitForce * 0.28, hitForce * 0.24);
-      if (!isBike) damageWheel('fr', hitForce * 0.28, hitForce * 0.24);
+      damagePart('fenderL', hitForce * 0.22);
+      damagePart('fenderR', hitForce * 0.22);
+      damageWheel('fl', hitForce * 0.26, hitForce * 0.22);
+      if (!isBike) damageWheel('fr', hitForce * 0.26, hitForce * 0.22);
     }
   } else if (isRear) {
     result.zone = isLeft ? 'RL' : (isRight ? 'RR' : 'REAR');
-    damagePart('rearAero', hitForce * 0.48 * aeroFragility);
-    damagePart('gearbox', hitForce * (isScrapeOnly ? 0.06 : 0.28));
-    damagePart('engine', hitForce * (isScrapeOnly ? 0.04 : 0.15));
+    damagePart('rearAero', hitForce * 0.46 * aeroFragility);
+    damagePart('gearbox', hitForce * (isScrapeOnly ? 0.04 : 0.20));
+    damagePart('engine', hitForce * (isScrapeOnly ? 0.02 : 0.08));
 
     if (isLeft) {
       damagePart('fenderL', hitForce * 0.36);
@@ -288,16 +292,22 @@ export function applyImpactDamage(status, impact, spec = {}) {
     setAlert(status, 'ENGINE DAMAGED', 'crit', 3.8);
   }
 
-  // Severe cumulative or powertrain impact can ignite an engine / chassis fire
+  // Fire only ignites on extreme catastrophic damage:
+  // 1) Full-speed 300+ km/h direct wall crash, OR
+  // 2) Entire car severely wrecked (structural health <= 24%), OR
+  // 3) Engine block completely destroyed (<= 10%)
   if (!status.onFire && !isScrapeOnly) {
     const structHealth = getStructuralHealthAvg(status);
+    const isFullSpeedWallSlam = impactSpeedKmh >= FIRE_SPEED_KMH_THRESHOLD && vNorm >= 240;
     let fireReason = null;
-    if (p.engine <= 0.38) {
-      fireReason = 'ENGINE DAMAGE';
-    } else if (p.radiator <= 0.24 && p.engine <= 0.56 && vNorm > 70) {
-      fireReason = 'FUEL & COOLING RUPTURE';
-    } else if (structHealth <= 0.46) {
-      fireReason = 'CRITICAL DAMAGE';
+    if (isFullSpeedWallSlam) {
+      damagePart('engine', 0.45);
+      damagePart('radiator', 0.55);
+      fireReason = '300+ KM/H WALL IMPACT';
+    } else if (structHealth <= 0.24) {
+      fireReason = 'TOTAL VEHICLE DAMAGE';
+    } else if (p.engine <= 0.10) {
+      fireReason = 'ENGINE DESTROYED';
     }
     if (fireReason && igniteVehicle(status, fireReason)) {
       result.ignitedFire = true;
@@ -391,11 +401,11 @@ export function stepCarStatusThermals(status, telemetry, dt) {
     status.engineTemp += (healthyTarget - status.engineTemp) * Math.min(1, 0.5 * dt);
   }
 
-  // Sustained severe overheating gradually degrades the engine and can ignite a fire
+  // Sustained severe overheating gradually degrades the engine and only ignites once cooked to failure
   if (!status.onFire && status.engineTemp > 116) {
-    const cookRate = ((status.engineTemp - 116) / 20) * 0.022;
-    status.parts.engine = clamp(status.parts.engine - cookRate * dt, 0.15, 1);
-    if (status.engineTemp >= 124 && status.parts.engine <= 0.58) {
+    const cookRate = ((status.engineTemp - 116) / 20) * 0.016;
+    status.parts.engine = clamp(status.parts.engine - cookRate * dt, 0.12, 1);
+    if (status.engineTemp >= 134 && status.parts.engine <= 0.18) {
       if (igniteVehicle(status, 'CRITICAL OVERHEAT')) {
         out.ignitedNow = true;
       }
