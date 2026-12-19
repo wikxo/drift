@@ -115,10 +115,10 @@ const CAR_PRESETS = {
   },
   ZXRR: {
     short: 'ZX-RR', name: 'Kawasaki ZX-RR MotoGP',
-    summary: '342 km/h Top Speed · 62° Lean Physics · Knee-Down Sparks · 6-Speed',
-    maxSpeed: 1395, accel: 1460, brakePower: 1420, turnRate: 2.35, steerRate: 6.5,
-    latGrip: 1480, slideGripDrop: 210, hbGrip: 460, driftKick: 1.15, downforce: 420,
-    wetGripRetention: 0.74,
+    summary: '342 km/h Top Speed · 62° Lean Physics · Planted MotoGP TC · 6-Speed',
+    maxSpeed: 1395, accel: 1460, brakePower: 1560, turnRate: 2.75, steerRate: 6.8,
+    latGrip: 2600, slideGripDrop: 160, hbGrip: 760, driftKick: 1.05, downforce: 1100,
+    wetGripRetention: 0.88,
     gears: 6, audioPitch: 1.92, isF1: false, isBike: true,
     halfLen: 18.5, halfWid: 5.2,
     bodyColor: '#39e75f', roofColor: '#12161f', trimColor: '#10141c', stripe: false, wing: false
@@ -2096,22 +2096,53 @@ function getCarGhostStorageKey(courseId, carKey) {
     let nfx, nfy, nrx, nry, vForward, vLat;
 
     if (spec.isBike) {
-      const maxLean = 1.08 - wetness * 0.20;
-      const standUpFactor = (brakeInput > 0 && !handbrake) ? 0.76 : 1.0;
+      const maxLean = 1.08 - wetness * 0.14;
+      const standUpFactor = (brakeInput > 0 && !handbrake) ? 0.82 : 1.0;
       const targetLean = steerTarget * maxLean * standUpFactor;
-      const leanRate = steerTarget !== 0 ? 5.6 : 7.4;
+      // Progressive lean-in for binary keyboard controls, brisk upright snap-back on release
+      const leanRate = steerTarget !== 0 ? 5.6 : 9.6;
       car.leanAngle += (targetLean - car.leanAngle) * Math.min(1, leanRate * dt);
-      car.steer = car.leanAngle / maxLean;
+      const leanNorm = Math.max(-1, Math.min(1, car.leanAngle / Math.max(0.2, maxLean)));
+      car.steer = leanNorm;
 
-      const speedFactor = Math.min(1, Math.abs(curVF) / 115);
+      // Full MotoGP slick tire lateral grip — zero grip drop when throttling at full lean
+      const spdRef = Math.max(0, curVF);
+      let latGrip = spec.latGrip + spec.downforce * Math.pow(spdRef / maxSpeed, 1.15);
+      if (handbrake) {
+        latGrip = spec.hbGrip;
+      }
+      const bikeRetention = spec.wetGripRetention ?? 0.88;
+      if (wetness > 0.001) latGrip *= (1 - wetness * (1 - bikeRetention));
+      if (car.inGutter) latGrip *= 1.24;
+
+      const speedFactor = Math.min(1, Math.abs(curVF) / 100);
       const revSign = curVF >= -10 ? 1 : -1;
-      const highSpdRadiusScale = 1.0 / (1.0 + Math.pow(prevSpeed / 920, 1.35));
-      let camberYaw = Math.tan(car.leanAngle) * 1.95 * speedFactor * (0.45 + 0.55 * highSpdRadiusScale) * revSign;
+      const highSpdRadiusScale = 1.0 / (1.0 + Math.pow(prevSpeed / 980, 1.25));
+      const shapedLean = Math.sign(leanNorm) * Math.pow(Math.abs(leanNorm), 1.15);
+      let camberYaw = shapedLean * spec.turnRate * speedFactor * (0.48 + 0.52 * highSpdRadiusScale) * revSign;
+      if (brakeInput > 0 && !handbrake && curVF > 110) camberYaw *= 1.10;
+      if (car.inGutter) camberYaw *= 1.12;
 
-      const rearSlideKick = (handbrake && prevSpeed > 110) ? (Math.sign(car.leanAngle) * 1.35 * Math.max(0, 1 - absPreSlip / 0.65)) : 0;
-      const gyroStabilize = absPreSlip > 0.08 ? Math.sin(preSlip) * (absPreSlip > 0.58 ? 3.8 : 2.2) : 0;
+      // Traction-matched yaw cap (with acceleration lookahead) so full-lean throttling never breaks traction
+      const lookaheadSpeed = Math.max(200, prevSpeed, curVF + (throttleInput > 0 ? 140 : 0));
+      const maxGripYaw = (latGrip * 0.90) / lookaheadSpeed;
+      if (!handbrake && prevSpeed > 150 && Math.abs(camberYaw) > maxGripYaw) {
+        camberYaw = Math.sign(camberYaw) * maxGripYaw;
+      }
 
-      car.angVel += ((camberYaw + rearSlideKick + gyroStabilize) - car.angVel) * Math.min(1, 14.0 * dt);
+      const rearSlideKick = (handbrake && prevSpeed > 110 && Math.abs(leanNorm) > 0.12)
+        ? (Math.sign(car.leanAngle) * 1.15 * Math.max(0.2, 1 - absPreSlip / 0.58))
+        : 0;
+      const gyroGain = handbrake
+        ? (absPreSlip > 0.52 ? 3.2 : 0.7)
+        : (absPreSlip > 0.12 ? 7.2 : 4.2);
+      const gyroStabilize = absPreSlip > 0.02 ? Math.sin(preSlip) * gyroGain : 0;
+
+      const yawResp = handbrake ? 14.0 : 18.0;
+      car.angVel += ((camberYaw + rearSlideKick + gyroStabilize) - car.angVel) * Math.min(1, yawResp * dt);
+      if (!handbrake && prevSpeed > 150 && Math.abs(car.angVel) > maxGripYaw) {
+        car.angVel = Math.sign(car.angVel) * maxGripYaw;
+      }
       car.angle += car.angVel * dt;
 
       nfx = Math.cos(car.angle); nfy = Math.sin(car.angle);
@@ -2122,17 +2153,17 @@ function getCarGhostStorageKey(courseId, carKey) {
       let accelF = 0;
       car.braking = false; car.handbraking = handbrake;
       if (throttleInput > 0) {
-        const leanPowerCut = 1.0 - Math.pow(Math.abs(car.leanAngle) / 1.15, 2) * 0.22;
+        const leanPowerCut = 1.0 - Math.pow(Math.abs(leanNorm), 2) * 0.12;
         const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.36;
         accelF += spec.accel * powerCurve * leanPowerCut * (car.inGutter ? 1.05 : 1.0);
       }
       if (brakeInput > 0) {
-        const wetBrakeScale = 1 - wetness * 0.07;
+        const wetBrakeScale = 1 - wetness * 0.05;
         if (vForward > 18) { accelF -= spec.brakePower * wetBrakeScale; car.braking = true; }
         else accelF -= 240;
       }
       if (handbrake) {
-        accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.2, 210);
+        accelF -= Math.sign(vForward) * Math.min(Math.abs(vForward) * 2.1, 195);
         car.braking = true;
       }
 
@@ -2146,23 +2177,17 @@ function getCarGhostStorageKey(courseId, carKey) {
       const drag = vForward * 0.26 + vForward * Math.abs(vForward) * tuckDrag;
       vForward = Math.max(-160, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
 
-      let latGrip = spec.latGrip + spec.downforce * Math.pow(Math.max(0, vForward) / maxSpeed, 1.2);
-      if (handbrake) latGrip = spec.hbGrip;
-      else if (throttleInput > 0 && Math.abs(car.leanAngle) > 0.82 && vForward > 280) latGrip *= 0.62;
-      const bikeRetention = spec.wetGripRetention ?? 0.74;
-      if (wetness > 0.001) latGrip *= (1 - wetness * (1 - bikeRetention));
-      if (car.inGutter) latGrip *= 1.22;
-
       const maxLatStep = latGrip * dt;
       vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
-      vLat *= (1 - 0.65 * dt);
+      // Strong lateral tire alignment kills any residual slip immediately unless Spacebar handbrake is held
+      vLat *= Math.max(0, 1 - (handbrake ? 1.15 : 12.0) * dt);
 
-      if (Math.abs(car.leanAngle) > 0.93 && prevSpeed > 220 && tickCount % 5 === 0) {
+      if (Math.abs(leanNorm) > 0.84 && prevSpeed > 220 && tickCount % 5 === 0) {
         const kneeSide = Math.sign(car.leanAngle);
         spawnSparks(car.x + nrx * kneeSide * 7, car.y + nry * kneeSide * 7, -nrx * kneeSide, -nry * kneeSide, 2);
       }
 
-      car.bodyRoll = car.leanAngle / maxLean;
+      car.bodyRoll = leanNorm;
     } else {
       const steerBuildRate = steerTarget !== 0 ? spec.steerRate : (spec.steerRate * 1.6);
       car.steer += (steerTarget - car.steer) * Math.min(1, steerBuildRate * dt);
@@ -2384,7 +2409,7 @@ function getCarGhostStorageKey(courseId, carKey) {
         const impact = Math.min(1, vNorm / 260);
         const damp = isHeavyHit ? (0.93 - impact * 0.10) : 0.992;
         car.vx *= damp; car.vy *= damp;
-        car.angle = lerpAngle(car.angle, cProj.trackAngle, isHeavyHit ? 0.20 : 0.065);
+        car.angle = lerpAngle(car.angle, cProj.trackAngle, spec.isBike ? (isHeavyHit ? 0.36 : 0.18) : (isHeavyHit ? 0.20 : 0.065));
         car.angVel *= isHeavyHit ? 0.45 : 0.80;
 
         if (vNorm > 42 && car.wallCooldown <= 0) {
@@ -2406,7 +2431,9 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     // Drift Detection, Skid Marks & Tire Smoke
     const absSlipNow = Math.abs(car.slipAngle);
-    const driftingNow = (car.speed > 115 && absSlipNow > 0.15) || (handbrake && car.speed > 100 && absSlipNow > 0.09);
+    const driftingNow = spec.isBike
+      ? (handbrake && car.speed > 100 && absSlipNow > 0.09) || (car.speed > 115 && absSlipNow > 0.32)
+      : ((car.speed > 115 && absSlipNow > 0.15) || (handbrake && car.speed > 100 && absSlipNow > 0.09));
     car.isDrifting = driftingNow;
 
     const tireSpan = spec.isBike ? 0 : 8.5;
