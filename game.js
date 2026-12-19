@@ -1007,7 +1007,6 @@ function getCarGhostStorageKey(courseId, carKey) {
         btn.innerHTML = `
           <div class="tier-btn-head">
             <span class="tier-name">${tier.name}</span>
-            <span class="tier-code">${tier.code}</span>
           </div>
           <span class="tier-sub">${tier.subtitle}</span>
         `;
@@ -1060,7 +1059,7 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     const carTier = CAR_TIERS.find((t) => t.id === spec.tier) || tierObj;
     if (dom.garagePreviewCaption) {
-      dom.garagePreviewCaption.textContent = `${carTier.code} · ${carTier.name.toUpperCase()}`;
+      dom.garagePreviewCaption.textContent = carTier.name.toUpperCase();
     }
     if (dom.garageCarTitle) dom.garageCarTitle.textContent = spec.name;
     if (dom.garageCarSpeed) dom.garageCarSpeed.innerHTML = `${spec.topKmh} <span>KM/H</span>`;
@@ -1159,7 +1158,7 @@ function getCarGhostStorageKey(courseId, carKey) {
 
         card.innerHTML = `
           <div class="lb-cc-head">
-            <span class="lb-cc-name"><span class="lb-tier-code">${s.code}</span>${s.name}</span>
+            <span class="lb-cc-name">${s.name}</span>
             <span class="lb-cc-runs">${s.entryCount}</span>
           </div>
           <div class="lb-cc-time${s.bestTime === null ? ' empty' : ''}">${formatTime(s.bestTime)}</div>
@@ -1176,12 +1175,12 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Tier filter chips (All Tiers + T1–T4)
+    // Tier filter chips (All Tiers + tier names)
     if (dom.lbCarFilters) {
       dom.lbCarFilters.innerHTML = '';
       const filterOpts = [
         { key: 'ALL', label: 'All Tiers' },
-        ...CAR_TIERS.map((t) => ({ key: t.id, label: `${t.code} · ${t.name}` }))
+        ...CAR_TIERS.map((t) => ({ key: t.id, label: t.name }))
       ];
       for (const opt of filterOpts) {
         const chip = document.createElement('button');
@@ -1235,8 +1234,8 @@ function getCarGhostStorageKey(courseId, carKey) {
           dom.lbEmptyState.textContent = 'Sign in with Google to view and submit your online times.';
         } else if (activeTierObj) {
           dom.lbEmptyState.textContent = lbScope === 'PLAYER'
-            ? `No personal online times in ${activeTierObj.code} · ${activeTierObj.name} on this circuit yet.`
-            : `No online runs in ${activeTierObj.code} · ${activeTierObj.name} on this circuit yet.`;
+            ? `No personal online times in ${activeTierObj.name} on this circuit yet.`
+            : `No online runs in ${activeTierObj.name} on this circuit yet.`;
         } else if (lbScope === 'PLAYER') {
           dom.lbEmptyState.textContent = isDailyLb
             ? 'No personal online times on today\'s Daily Map yet. Launch Daily Map to set one.'
@@ -1261,7 +1260,6 @@ function getCarGhostStorageKey(courseId, carKey) {
       groupTd.innerHTML = `
         <div class="lb-tier-group-bar">
           <span class="lb-tier-group-title">
-            <span class="lb-tier-code">${tier.code}</span>
             <span>${tier.name}</span>
             <span class="lb-tier-group-sub">${tier.subtitle}</span>
           </span>
