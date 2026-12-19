@@ -772,6 +772,38 @@ function lerpAngleRad(a, b, t) {
   return a + d * t;
 }
 
+function clampTangent(tangent, chord) {
+  // Prevent overshoot on sudden impacts/stops while keeping smooth curves C1-continuous
+  if (chord === 0) return 0;
+  const maxMag = Math.abs(chord) * 2.2;
+  if (Math.abs(tangent) > maxMag) return Math.sign(tangent) * maxMag;
+  return tangent;
+}
+
+function cubicHermite(p0, p1, m0, m1, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * p0
+    + (t3 - 2 * t2 + t) * m0
+    + (-2 * t3 + 3 * t2) * p1
+    + (t3 - t2) * m1;
+}
+
+function cubicHermiteDeriv(p0, p1, m0, m1, t) {
+  const t2 = t * t;
+  return (6 * t2 - 6 * t) * p0
+    + (3 * t2 - 4 * t + 1) * m0
+    + (-6 * t2 + 6 * t) * p1
+    + (3 * t2 - 2 * t) * m1;
+}
+
+function unwrapNear(angle, ref) {
+  let d = angle - ref;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return ref + d;
+}
+
 export function sampleReplayFrame(frames, timeSec) {
   if (!Array.isArray(frames) || frames.length === 0) return null;
   if (frames.length === 1) {
@@ -793,15 +825,56 @@ export function sampleReplayFrame(frames, timeSec) {
 
   const f0 = frames[lo];
   const f1 = frames[hi];
+  const fPrev = lo > 0 ? frames[lo - 1] : null;
+  const fNext = hi < frames.length - 1 ? frames[hi + 1] : null;
   const span = Math.max(1e-5, f1.t - f0.t);
   const a = Math.max(0, Math.min(1, (clamped - f0.t) / span));
 
   const x0 = f0.x, y0 = f0.y;
   const x1 = f1.x, y1 = f1.y;
-  const derivedVx = (x1 - x0) / span;
-  const derivedVy = (y1 - y0) / span;
-  const vx = Number.isFinite(f0.vx) && Number.isFinite(f1.vx) ? lerpNum(f0.vx, f1.vx, a) : derivedVx;
-  const vy = Number.isFinite(f0.vy) && Number.isFinite(f1.vy) ? lerpNum(f0.vy, f1.vy, a) : derivedVy;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+
+  let mx0 = dx;
+  let my0 = dy;
+  if (fPrev) {
+    const dtPrev = Math.max(1e-5, f0.t - fPrev.t);
+    mx0 = clampTangent(((dx / span) + ((x0 - fPrev.x) / dtPrev)) * 0.5 * span, dx);
+    my0 = clampTangent(((dy / span) + ((y0 - fPrev.y) / dtPrev)) * 0.5 * span, dy);
+  }
+  let mx1 = dx;
+  let my1 = dy;
+  if (fNext) {
+    const dtNext = Math.max(1e-5, fNext.t - f1.t);
+    mx1 = clampTangent((((fNext.x - x1) / dtNext) + (dx / span)) * 0.5 * span, dx);
+    my1 = clampTangent((((fNext.y - y1) / dtNext) + (dy / span)) * 0.5 * span, dy);
+  }
+
+  const x = cubicHermite(x0, x1, mx0, mx1, a);
+  const y = cubicHermite(y0, y1, my0, my1, a);
+  const derivedVx = cubicHermiteDeriv(x0, x1, mx0, mx1, a) / span;
+  const derivedVy = cubicHermiteDeriv(y0, y1, my0, my1, a) / span;
+  const vx = Number.isFinite(derivedVx) ? derivedVx : (Number.isFinite(f0.vx) && Number.isFinite(f1.vx) ? lerpNum(f0.vx, f1.vx, a) : 0);
+  const vy = Number.isFinite(derivedVy) ? derivedVy : (Number.isFinite(f0.vy) && Number.isFinite(f1.vy) ? lerpNum(f0.vy, f1.vy, a) : 0);
+
+  // Smooth cubic unwrapped heading angle
+  const a0 = f0.angle;
+  const a1 = unwrapNear(f1.angle, a0);
+  const da = a1 - a0;
+  let ma0 = da;
+  if (fPrev) {
+    const dtPrev = Math.max(1e-5, f0.t - fPrev.t);
+    const aPrev = unwrapNear(fPrev.angle, a0);
+    ma0 = clampTangent(((da / span) + ((a0 - aPrev) / dtPrev)) * 0.5 * span, da);
+  }
+  let ma1 = da;
+  if (fNext) {
+    const dtNext = Math.max(1e-5, fNext.t - f1.t);
+    const aNext = unwrapNear(fNext.angle, a1);
+    ma1 = clampTangent((((aNext - a1) / dtNext) + (da / span)) * 0.5 * span, da);
+  }
+  const angle = cubicHermite(a0, a1, ma0, ma1, a);
+
   const speed = Number.isFinite(f0.speed) && Number.isFinite(f1.speed)
     ? lerpNum(f0.speed, f1.speed, a)
     : Math.hypot(vx, vy);
@@ -812,11 +885,11 @@ export function sampleReplayFrame(frames, timeSec) {
     duration,
     progress: (clamped - startT) / duration,
     idx: lo,
-    x: lerpNum(x0, x1, a),
-    y: lerpNum(y0, y1, a),
+    x,
+    y,
     vx,
     vy,
-    angle: lerpAngleRad(f0.angle, f1.angle, a),
+    angle,
     roll: lerpNum(f0.roll || 0, f1.roll || 0, a),
     lean: lerpNum(f0.lean || 0, f1.lean || 0, a),
     wheelie: lerpNum(f0.wheelie || 0, f1.wheelie || 0, a),
@@ -838,10 +911,10 @@ export function sampleReplayFrame(frames, timeSec) {
 // TOP 5 LEADERBOARD RUN REPLAY CODEC & VALIDATION (NATIVE LIST, ZERO JSON)
 // ==========================================================================
 function packSingleReplayFrame(f) {
-  const t = Math.round((Number(f.t) || 0) * 100) / 100;
-  const x = Math.round(Number(f.x) || 0);
-  const y = Math.round(Number(f.y) || 0);
-  const ang = Math.round((Number(f.angle) || 0) * 100) / 100;
+  const t = Math.round((Number(f.t) || 0) * 1000) / 1000;
+  const x = Math.round((Number(f.x) || 0) * 10) / 10;
+  const y = Math.round((Number(f.y) || 0) * 10) / 10;
+  const ang = Math.round((Number(f.angle) || 0) * 1000) / 1000;
   const roll = Math.round((Number(f.roll) || 0) * 100) / 100;
   const lean = Math.round((Number(f.lean) || 0) * 100) / 100;
   const wheelie = Math.round((Number(f.wheelie) || 0) * 100) / 100;
@@ -858,9 +931,8 @@ function packSingleReplayFrame(f) {
 export function encodeRunReplayFrames(rawFrames, maxFrames = 2400) {
   if (!Array.isArray(rawFrames) || rawFrames.length < 2) return null;
   const cap = Math.max(2, Math.min(2400, Math.floor(maxFrames)));
-  // Keep ~15-20Hz normally (step 1 or 2 from 30Hz recorder), or dynamically downsample long runs to fit cap
-  const baseStep = rawFrames.length > 1400 ? Math.ceil(rawFrames.length / Math.min(cap, 1800)) : 1;
-  const step = Math.max(1, baseStep);
+  // Keep full fidelity up to cap frames (60Hz for runs <= 40s), downsampling evenly only for longer runs
+  const step = rawFrames.length > cap ? Math.ceil(rawFrames.length / cap) : 1;
 
   const packed = [];
   for (let i = 0; i < rawFrames.length; i += step) {
@@ -881,6 +953,9 @@ export function encodeRunReplayFrames(rawFrames, maxFrames = 2400) {
 export function decodeRunReplayFrames(packedList) {
   if (!Array.isArray(packedList) || packedList.length < 2 || packedList.length > 2400) return null;
   const out = [];
+  let canUseTickTime = true;
+  let prevTick = -1;
+
   for (const item of packedList) {
     if (typeof item !== 'string' || item.length < 5 || item.length > 120) continue;
     const parts = item.split(',');
@@ -900,6 +975,13 @@ export function decodeRunReplayFrames(packedList) {
     const tickCount = Number(parts[12]);
     const keysMask = Number(parts[13]);
     if (!Number.isFinite(t) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) continue;
+
+    const cleanTick = Number.isFinite(tickCount) ? Math.max(0, Math.round(tickCount)) : 0;
+    if (cleanTick <= prevTick || Math.abs((cleanTick / 120) - t) > 0.025) {
+      canUseTickTime = false;
+    }
+    prevTick = cleanTick;
+
     out.push({
       t,
       x,
@@ -918,11 +1000,19 @@ export function decodeRunReplayFrames(packedList) {
       isDrifting: Boolean(flags & 2),
       inGutter: Boolean(flags & 4),
       nodeIdx: Number.isFinite(nodeIdx) ? Math.max(0, Math.round(nodeIdx)) : 0,
-      tickCount: Number.isFinite(tickCount) ? Math.max(0, Math.round(tickCount)) : 0,
+      tickCount: cleanTick,
       sectorProgress: 0,
       keysMask: Number.isFinite(keysMask) ? (Math.round(keysMask) & 31) : 0
     });
   }
+
+  // Eliminate 0.01s rounding stutter on archived leaderboard replays by reconstructing exact 120Hz timestamps
+  if (canUseTickTime && out.length >= 2) {
+    for (let i = 0; i < out.length; i++) {
+      out[i].t = out[i].tickCount / 120;
+    }
+  }
+
   return out.length >= 2 ? out : null;
 }
 
@@ -956,39 +1046,47 @@ export function validateRunReplayPayload(payload) {
 }
 
 export function computeReplayCamera(frame, aheadFrame, mode = 'TV', prevCam = null, dt = 1 / 60) {
-  if (!frame) return prevCam || { x: 0, y: 0, zoom: 1.0 };
+  if (!frame) return prevCam || { x: 0, y: 0, zoom: 1.0, driftMix: 0 };
+
+  const safeDt = Math.max(0.001, Math.min(0.1, Number.isFinite(dt) ? dt : 1 / 60));
+  const targetDriftMix = frame.isDrifting ? 1 : 0;
+  const prevDriftMix = prevCam && Number.isFinite(prevCam.driftMix) ? prevCam.driftMix : targetDriftMix;
+  const driftMix = prevCam
+    ? lerpNum(prevDriftMix, targetDriftMix, 1 - Math.exp(-3.2 * safeDt))
+    : targetDriftMix;
 
   let targetX;
   let targetY;
   let targetZoom;
 
   if (mode === 'TV') {
-    // Cinematic broadcast telephoto framing: leads toward upcoming apex, zooms in tighter during drifts/slow corners
+    // Smooth broadcast framing: velocity-anchored lead + gentle drift blend (no abrupt jumps or car lag)
     const lead = aheadFrame || frame;
-    const driftLead = frame.isDrifting ? 0.42 : 0.28;
-    const sweepX = Math.cos(frame.angle + Math.PI * 0.5) * Math.sin(frame.relTime * 0.55) * 38;
-    const sweepY = Math.sin(frame.angle + Math.PI * 0.5) * Math.sin(frame.relTime * 0.55) * 38;
+    const driftLead = 0.24 + 0.14 * driftMix;
+    const sweepX = Math.cos(frame.angle + Math.PI * 0.5) * Math.sin(frame.relTime * 0.45) * 18;
+    const sweepY = Math.sin(frame.angle + Math.PI * 0.5) * Math.sin(frame.relTime * 0.45) * 18;
     targetX = lerpNum(frame.x, lead.x, driftLead) + sweepX;
     targetY = lerpNum(frame.y, lead.y, driftLead) + sweepY;
-    const speedNorm = Math.min(1, frame.speed / 1200);
-    const driftBoost = frame.isDrifting ? 0.14 : 0;
-    targetZoom = Math.max(0.76, Math.min(1.42, 1.24 - speedNorm * 0.40 + driftBoost));
+    const speedNorm = Math.min(1, frame.speed / 1250);
+    const driftBoost = 0.11 * driftMix;
+    targetZoom = Math.max(0.76, Math.min(1.38, 1.20 - speedNorm * 0.38 + driftBoost));
   } else {
-    targetX = frame.x + frame.vx * 0.26 + Math.cos(frame.angle) * 75;
-    targetY = frame.y + frame.vy * 0.26 + Math.sin(frame.angle) * 75;
+    targetX = frame.x + frame.vx * 0.24 + Math.cos(frame.angle) * 68;
+    targetY = frame.y + frame.vy * 0.24 + Math.sin(frame.angle) * 68;
     targetZoom = 1.04 - Math.min(0.40, (frame.speed / 1380) * 0.40);
   }
 
   if (!prevCam) {
-    return { x: targetX, y: targetY, zoom: targetZoom };
+    return { x: targetX, y: targetY, zoom: targetZoom, driftMix };
   }
 
-  const posSmooth = 1 - Math.exp(-(mode === 'TV' ? 4.2 : 8.5) * Math.max(0.001, dt));
-  const zoomSmooth = 1 - Math.exp(-(mode === 'TV' ? 2.6 : 4.0) * Math.max(0.001, dt));
+  const posSmooth = 1 - Math.exp(-(mode === 'TV' ? 7.8 : 12.5) * safeDt);
+  const zoomSmooth = 1 - Math.exp(-(mode === 'TV' ? 3.4 : 5.2) * safeDt);
   return {
     x: lerpNum(prevCam.x, targetX, posSmooth),
     y: lerpNum(prevCam.y, targetY, posSmooth),
-    zoom: lerpNum(prevCam.zoom, targetZoom, zoomSmooth)
+    zoom: lerpNum(prevCam.zoom, targetZoom, zoomSmooth),
+    driftMix
   };
 }
 
