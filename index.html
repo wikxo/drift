@@ -211,7 +211,7 @@
             </button>
             <button type="button" class="setup-pill gp-pill" id="btnTrackNURBURGRING" data-track="NURBURGRING">
               <strong><span class="cat-dot dot-gp" aria-hidden="true"></span>Nordschleife</strong>
-              <span>Grand Prix &middot; Karussell</span>
+              <span>20.8 km &middot; Real Loop</span>
             </button>
             <button type="button" class="setup-pill gp-pill" id="btnTrackSPA" data-track="SPA">
               <strong><span class="cat-dot dot-gp" aria-hidden="true"></span>Spa-Francorchamps</strong>
@@ -224,36 +224,53 @@
           </div>
         </div>
 
-        <!-- GARAGE SELECTOR -->
+        <!-- TIER-BASED GARAGE SELECTOR (INITIAL D ARCADE-INSPIRED) -->
         <div class="setup-block">
-          <div class="setup-label"><span>Chassis Spec</span><span class="label-hint">Keys 1&ndash;6</span></div>
-          <div class="car-grid" id="carGrid">
-            <button type="button" class="setup-pill active" id="btnCarAE86" data-car="AE86">
-              <strong><span class="cat-dot dot-ae86" aria-hidden="true"></span>AE86 Trueno</strong>
-              <span>Balanced &middot; Agile</span>
-            </button>
-            <button type="button" class="setup-pill" id="btnCarRX7" data-car="RX7">
-              <strong><span class="cat-dot dot-rx7" aria-hidden="true"></span>RX-7 FD3S</strong>
-              <span>High-Angle Drift</span>
-            </button>
-            <button type="button" class="setup-pill" id="btnCarGTR" data-car="GTR">
-              <strong><span class="cat-dot dot-gtr" aria-hidden="true"></span>GT-R R32</strong>
-              <span>AWD Grip &middot; Speed</span>
-            </button>
-            <button type="button" class="setup-pill quattro-pill" id="btnCarQUATTRO" data-car="QUATTRO">
-              <strong><span class="cat-dot dot-quattro" aria-hidden="true"></span>Quattro S1</strong>
-              <span>Group B &middot; Wet Grip</span>
-            </button>
-            <button type="button" class="setup-pill f1-pill" id="btnCarF1" data-car="F1">
-              <strong><span class="cat-dot dot-f1" aria-hidden="true"></span>F1-V10 Troll</strong>
-              <span>350 km/h &middot; Aero</span>
-            </button>
-            <button type="button" class="setup-pill bike-pill" id="btnCarZXRR" data-car="ZXRR">
-              <strong><span class="cat-dot dot-bike" aria-hidden="true"></span>ZX-RR MotoGP</strong>
-              <span>62&deg; Lean Physics</span>
-            </button>
+          <div class="setup-label">
+            <span>Garage &middot; Tier &amp; Machine</span>
+            <span class="label-hint">Keys 1&ndash;9, 0 &middot; Tier Rail</span>
           </div>
-          <div class="spec-summary" id="carSpecSummary">184 km/h Top Speed &middot; High Grip &middot; Balanced Drift &middot; 5-Speed</div>
+          <div class="garage-selector" id="garageSelector">
+            <div class="garage-tier-rail" id="garageTierRail" role="tablist" aria-label="Vehicle performance tiers"></div>
+            <div class="garage-stage">
+              <div class="garage-car-strip" id="garageCarStrip" aria-label="Vehicles in selected tier"></div>
+              <div class="garage-showcase">
+                <div class="garage-preview-wrap">
+                  <canvas id="garagePreviewCanvas" width="224" height="104" aria-label="Selected vehicle preview"></canvas>
+                  <div class="garage-preview-caption" id="garagePreviewCaption">T1 &middot; TOUGE STREET</div>
+                </div>
+                <div class="garage-spec-panel">
+                  <div class="garage-spec-head">
+                    <div class="garage-car-title" id="garageCarTitle">AE86 Trueno</div>
+                    <div class="garage-car-speed" id="garageCarSpeed">184 <span>KM/H</span></div>
+                  </div>
+                  <div class="garage-car-meta" id="carSpecSummary">FR &middot; 5-Speed &middot; Balanced Drift</div>
+                  <div class="garage-stats">
+                    <div class="gstat-row">
+                      <span class="gstat-lbl">Top Speed</span>
+                      <div class="gstat-track"><div class="gstat-fill" id="statBarSpeed"></div></div>
+                      <span class="gstat-num" id="statNumSpeed">54</span>
+                    </div>
+                    <div class="gstat-row">
+                      <span class="gstat-lbl">Accel</span>
+                      <div class="gstat-track"><div class="gstat-fill" id="statBarAccel"></div></div>
+                      <span class="gstat-num" id="statNumAccel">56</span>
+                    </div>
+                    <div class="gstat-row">
+                      <span class="gstat-lbl">Grip</span>
+                      <div class="gstat-track"><div class="gstat-fill" id="statBarGrip"></div></div>
+                      <span class="gstat-num" id="statNumGrip">66</span>
+                    </div>
+                    <div class="gstat-row">
+                      <span class="gstat-lbl">Drift</span>
+                      <div class="gstat-track"><div class="gstat-fill" id="statBarDrift"></div></div>
+                      <span class="gstat-num" id="statNumDrift">82</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- SURFACE, PACE NOTES & GHOSTS -->

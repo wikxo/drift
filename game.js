@@ -19,6 +19,7 @@ import {
   LOCAL_PB_STORAGE_KEY,
   GHOST_PREFS_STORAGE_KEY,
   GFX_QUALITY_STORAGE_KEY,
+  CAR_TIERS,
   CAR_META,
   formatTime,
   buildEntryDocId,
@@ -66,11 +67,13 @@ const MODE_UNLIM = 'UNLIMITED';
 const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
 const GUTTER_KAPPA_MIN = 0.0024;
 
-const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
+const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
 const CAR_PRESETS = {
   AE86: {
-    short: 'AE86', name: 'AE86 Trueno',
-    summary: '184 km/h Top Speed · High Grip · Balanced Drift · 5-Speed',
+    short: 'AE86', name: 'AE86 Trueno', tier: 'TOUGE', topKmh: 184,
+    tagline: 'Balanced · Agile',
+    summary: 'FR · 5-Speed · Lightweight Touge Legend · Balanced Drift',
+    stats: { speed: 52, accel: 56, grip: 66, drift: 82 },
     maxSpeed: 750, accel: 590, brakePower: 720, turnRate: 1.98, steerRate: 5.2,
     latGrip: 780, slideGripDrop: 355, hbGrip: 245, driftKick: 1.85, downforce: 0,
     wetGripRetention: 0.78,
@@ -78,8 +81,10 @@ const CAR_PRESETS = {
     bodyColor: '#eef2f9', roofColor: '#dfe6f2', trimColor: '#181c24', stripe: true, wing: false
   },
   RX7: {
-    short: 'RX-7', name: 'RX-7 FD3S',
-    summary: '189 km/h Top Speed · Loose Rear · Extreme Drift Angle · 5-Speed',
+    short: 'RX-7', name: 'RX-7 FD3S', tier: 'TOUGE', topKmh: 189,
+    tagline: 'High-Angle Drift',
+    summary: 'FR Rotary · 5-Speed · Loose Rear · Extreme Drift Angle',
+    stats: { speed: 55, accel: 60, grip: 62, drift: 96 },
     maxSpeed: 770, accel: 615, brakePower: 740, turnRate: 2.08, steerRate: 5.5,
     latGrip: 710, slideGripDrop: 385, hbGrip: 210, driftKick: 2.18, downforce: 0,
     wetGripRetention: 0.76,
@@ -87,8 +92,10 @@ const CAR_PRESETS = {
     bodyColor: '#ffd43b', roofColor: '#f0be1c', trimColor: '#1a1c22', stripe: false, wing: true
   },
   GTR: {
-    short: 'GT-R', name: 'GT-R R32',
-    summary: '198 km/h Top Speed · AWD Rail Grip · Controlled Drift · 5-Speed',
+    short: 'GT-R', name: 'GT-R R32', tier: 'TOUGE', topKmh: 198,
+    tagline: 'AWD Grip · Speed',
+    summary: 'AWD Twin-Turbo · 5-Speed · Rail Grip · Controlled Drift',
+    stats: { speed: 59, accel: 65, grip: 74, drift: 70 },
     maxSpeed: 810, accel: 655, brakePower: 790, turnRate: 1.94, steerRate: 5.4,
     latGrip: 895, slideGripDrop: 285, hbGrip: 285, driftKick: 1.52, downforce: 180,
     wetGripRetention: 0.84,
@@ -96,17 +103,69 @@ const CAR_PRESETS = {
     bodyColor: '#6f7c8c', roofColor: '#8795a6', trimColor: '#151922', stripe: false, wing: true
   },
   QUATTRO: {
-    short: 'S1', name: 'Audi Sport Quattro S1',
-    summary: '232 km/h Top Speed · Group B AWD · Insane Rain/Fog Grip · 6-Speed Turbo Flutter',
+    short: 'S1', stripName: 'Quattro S1', name: 'Audi Sport Quattro S1', tier: 'GT3', topKmh: 232,
+    tagline: 'Group B · Wet Grip',
+    summary: 'AWD Group B · 6-Speed Turbo Flutter · Dominant Rain Grip',
+    stats: { speed: 68, accel: 76, grip: 82, drift: 84 },
     maxSpeed: 945, accel: 855, brakePower: 920, turnRate: 2.12, steerRate: 6.1,
     latGrip: 970, slideGripDrop: 255, hbGrip: 265, driftKick: 1.94, downforce: 280,
     wetGripRetention: 0.96,
     gears: 6, audioPitch: 1.08, isF1: false, isRally: true, halfLen: 21.2, halfWid: 11.4,
     bodyColor: '#f4f6fa', roofColor: '#f4f6fa', trimColor: '#181c24', stripe: false, wing: true
   },
+  GT3RS: {
+    short: '911 GT3', stripName: '911 GT3 R', name: 'Porsche 911 GT3 R', tier: 'GT3', topKmh: 268,
+    tagline: 'GT3 · Razor Apex',
+    summary: 'RR Flat-6 · 6-Speed Sequential · High Downforce · Precision Apex',
+    stats: { speed: 77, accel: 81, grip: 88, drift: 72 },
+    maxSpeed: 1095, accel: 960, brakePower: 1180, turnRate: 2.28, steerRate: 7.2,
+    latGrip: 1240, slideGripDrop: 245, hbGrip: 330, driftKick: 1.56, downforce: 640,
+    wetGripRetention: 0.84,
+    gears: 6, audioPitch: 1.38, isF1: false, isGT3: true, gt3Model: 'PORSCHE',
+    halfLen: 22.8, halfWid: 12.0,
+    bodyColor: '#22c55e', roofColor: '#15803d', accentColor: '#f8fafc', trimColor: '#111622', stripe: true, wing: true
+  },
+  AMGGT3: {
+    short: 'AMG GT3', stripName: 'AMG GT3 Evo', name: 'Mercedes-AMG GT3 Evo', tier: 'GT3', topKmh: 276,
+    tagline: 'GT3 V8 · Endurance',
+    summary: 'FR 6.2L V8 · 6-Speed Sequential · Wide Stance · Power Oversteer',
+    stats: { speed: 80, accel: 83, grip: 84, drift: 79 },
+    maxSpeed: 1125, accel: 990, brakePower: 1150, turnRate: 2.18, steerRate: 6.9,
+    latGrip: 1180, slideGripDrop: 275, hbGrip: 310, driftKick: 1.72, downforce: 610,
+    wetGripRetention: 0.83,
+    gears: 6, audioPitch: 0.86, isF1: false, isGT3: true, gt3Model: 'AMG',
+    halfLen: 23.6, halfWid: 12.2,
+    bodyColor: '#94a3b8', roofColor: '#64748b', accentColor: '#14b8a6', trimColor: '#111622', stripe: true, wing: true
+  },
+  JESKO: {
+    short: 'JESKO', stripName: 'Jesko Absolut', name: 'Koenigsegg Jesko Absolut', tier: 'HYPER', topKmh: 332,
+    tagline: '332 km/h · Longtail',
+    summary: 'MR Twin-Turbo V8 · 9-Speed LST · Low-Drag Vmax Monster',
+    stats: { speed: 95, accel: 94, grip: 88, drift: 72 },
+    maxSpeed: 1355, accel: 1340, brakePower: 1520, turnRate: 2.48, steerRate: 8.6,
+    latGrip: 1540, slideGripDrop: 255, hbGrip: 420, driftKick: 1.54, downforce: 1020,
+    wetGripRetention: 0.80,
+    gears: 9, audioPitch: 1.52, isF1: false, isHyper: true, hyperModel: 'JESKO',
+    halfLen: 24.4, halfWid: 12.4,
+    bodyColor: '#f97316', roofColor: '#111622', accentColor: '#fed7aa', trimColor: '#0f172a', stripe: false, wing: false
+  },
+  VALKYRIE: {
+    short: 'VALKYRIE', stripName: 'Valkyrie AMR', name: 'Aston Martin Valkyrie AMR', tier: 'HYPER', topKmh: 318,
+    tagline: 'Cosworth V12 · Aero',
+    summary: 'MR 6.5L V12 · 7-Speed · Venturi Ground-Effect Track Hypercar',
+    stats: { speed: 91, accel: 92, grip: 95, drift: 64 },
+    maxSpeed: 1298, accel: 1310, brakePower: 1680, turnRate: 2.66, steerRate: 9.8,
+    latGrip: 1740, slideGripDrop: 225, hbGrip: 460, driftKick: 1.38, downforce: 1360,
+    wetGripRetention: 0.82,
+    gears: 7, audioPitch: 2.04, isF1: false, isHyper: true, hyperModel: 'VALKYRIE',
+    halfLen: 24.8, halfWid: 12.6,
+    bodyColor: '#84cc16', roofColor: '#0f172a', accentColor: '#ecfccb', trimColor: '#0c121e', stripe: false, wing: true
+  },
   F1: {
-    short: 'F1-V10', name: 'F1-V10 Troll Spec',
-    summary: '350 km/h Top Speed · 0–200 in 2.1s · High Aero Downforce · 8-Speed V10',
+    short: 'F1-V10', stripName: 'F1-V10 Troll', name: 'F1-V10 Troll Spec', tier: 'PROTO', topKmh: 350,
+    tagline: '350 km/h · F1 Aero',
+    summary: 'Open-Wheel V10 · 8-Speed · 0–200 in 2.1s · Maximum Downforce',
+    stats: { speed: 100, accel: 100, grip: 100, drift: 58 },
     maxSpeed: 1430, accel: 1520, brakePower: 1950, turnRate: 2.85, steerRate: 11.5,
     latGrip: 1950, slideGripDrop: 240, hbGrip: 520, driftKick: 1.35, downforce: 1650,
     wetGripRetention: 0.78,
@@ -114,8 +173,10 @@ const CAR_PRESETS = {
     bodyColor: '#dc142c', roofColor: '#11151d', trimColor: '#11151d', stripe: false, wing: true
   },
   ZXRR: {
-    short: 'ZX-RR', name: 'Kawasaki ZX-RR MotoGP',
-    summary: '342 km/h Top Speed · 62° Lean Physics · Planted MotoGP TC · 6-Speed',
+    short: 'ZX-RR', stripName: 'ZX-RR MotoGP', name: 'Kawasaki ZX-RR MotoGP', tier: 'PROTO', topKmh: 342,
+    tagline: '62° Lean Physics',
+    summary: 'MotoGP Inline-4 · 6-Speed · 62° Lean Cornering · Planted TC',
+    stats: { speed: 98, accel: 97, grip: 94, drift: 48 },
     maxSpeed: 1395, accel: 1460, brakePower: 1560, turnRate: 2.75, steerRate: 6.8,
     latGrip: 2600, slideGripDrop: 160, hbGrip: 760, driftKick: 1.05, downforce: 1100,
     wetGripRetention: 0.88,
@@ -177,9 +238,12 @@ function getCarGhostStorageKey(courseId, carKey) {
   // CANVAS, GRAPHICS QUALITY, PRE-BAKED SPRITES, AUDIO & DOM REFERENCES
   // ==========================================================================
   const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+  const mainCtx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+  let ctx = mainCtx;
   const miniCanvas = document.getElementById('minimapCanvas');
   const miniCtx = miniCanvas.getContext('2d');
+  const garagePreviewCanvas = document.getElementById('garagePreviewCanvas');
+  const garagePreviewCtx = garagePreviewCanvas ? garagePreviewCanvas.getContext('2d') : null;
   const audio = new TougeAudio();
 
   const storedGfx = loadStorage(GFX_QUALITY_STORAGE_KEY, null);
@@ -267,15 +331,19 @@ function getCarGhostStorageKey(courseId, carKey) {
     dailyBanner: $('dailyBanner'), dailyBannerDate: $('dailyBannerDate'), dailyBannerTitle: $('dailyBannerTitle'),
     dailyBannerMeta: $('dailyBannerMeta'), dailyBannerCountdown: $('dailyBannerCountdown'),
     cardUnlimited: $('cardUnlimited'),
-    courseSelectBlock: $('courseSelectBlock'), trackGrid: $('trackGrid'), carGrid: $('carGrid'),
+    courseSelectBlock: $('courseSelectBlock'), trackGrid: $('trackGrid'),
     ovCarBestLbl: $('ovCarBestLbl'), ovBestTime: $('ovBestTime'), ovBestTaScore: $('ovBestTaScore'),
     ovHighScore: $('ovHighScore'), ovMaxSectors: $('ovMaxSectors'),
     btnTrackAKINA: $('btnTrackAKINA'), btnTrackIROHAZAKA: $('btnTrackIROHAZAKA'),
     btnTrackUSUI: $('btnTrackUSUI'), btnTrackNURBURGRING: $('btnTrackNURBURGRING'),
     btnTrackSPA: $('btnTrackSPA'), btnTrackSUZUKA: $('btnTrackSUZUKA'),
-    btnCarAE86: $('btnCarAE86'), btnCarRX7: $('btnCarRX7'),
-    btnCarGTR: $('btnCarGTR'), btnCarQUATTRO: $('btnCarQUATTRO'),
-    btnCarF1: $('btnCarF1'), btnCarZXRR: $('btnCarZXRR'),
+    garageTierRail: $('garageTierRail'), garageCarStrip: $('garageCarStrip'),
+    garagePreviewCaption: $('garagePreviewCaption'),
+    garageCarTitle: $('garageCarTitle'), garageCarSpeed: $('garageCarSpeed'),
+    statBarSpeed: $('statBarSpeed'), statBarAccel: $('statBarAccel'),
+    statBarGrip: $('statBarGrip'), statBarDrift: $('statBarDrift'),
+    statNumSpeed: $('statNumSpeed'), statNumAccel: $('statNumAccel'),
+    statNumGrip: $('statNumGrip'), statNumDrift: $('statNumDrift'),
     carSpecSummary: $('carSpecSummary'),
     surfaceGroup: $('surfaceGroup'), surfaceLabelHint: $('surfaceLabelHint'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
@@ -848,9 +916,168 @@ function getCarGhostStorageKey(courseId, carKey) {
     RX7: 'dot-rx7',
     GTR: 'dot-gtr',
     QUATTRO: 'dot-quattro',
+    GT3RS: 'dot-gt3rs',
+    AMGGT3: 'dot-amggt3',
+    JESKO: 'dot-jesko',
+    VALKYRIE: 'dot-valkyrie',
     F1: 'dot-f1',
     ZXRR: 'dot-bike'
   };
+
+  let activeGarageTierId = CAR_PRESETS.AE86.tier;
+
+  function renderGaragePreview(carKey) {
+    if (!garagePreviewCanvas || !garagePreviewCtx) return;
+    const g = garagePreviewCtx;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = 224;
+    const cssH = 104;
+    if (garagePreviewCanvas.width !== cssW * dpr || garagePreviewCanvas.height !== cssH * dpr) {
+      garagePreviewCanvas.width = cssW * dpr;
+      garagePreviewCanvas.height = cssH * dpr;
+    }
+
+    g.save();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Calm dark motorsport garage bay backdrop
+    const bgGrad = g.createLinearGradient(0, 0, cssW, cssH);
+    bgGrad.addColorStop(0, '#0c121e');
+    bgGrad.addColorStop(1, '#121b2b');
+    g.fillStyle = bgGrad;
+    g.fillRect(0, 0, cssW, cssH);
+
+    // Subtle technical bay grid lines
+    g.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    g.lineWidth = 1;
+    for (let x = 20; x < cssW; x += 24) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, cssH); g.stroke();
+    }
+    for (let y = 20; y < cssH; y += 24) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(cssW, y); g.stroke();
+    }
+
+    // Soft overhead bay spotlight centered under vehicle
+    const spot = g.createRadialGradient(cssW * 0.48, cssH * 0.52, 8, cssW * 0.48, cssH * 0.52, 84);
+    spot.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
+    spot.addColorStop(0.6, 'rgba(56, 189, 248, 0.05)');
+    spot.addColorStop(1, 'rgba(11, 15, 23, 0)');
+    g.fillStyle = spot;
+    g.fillRect(0, 0, cssW, cssH);
+
+    // Subtle bay centerline marks
+    g.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(14, cssH - 12); g.lineTo(42, cssH - 12);
+    g.moveTo(cssW - 42, 12); g.lineTo(cssW - 14, 12);
+    g.stroke();
+
+    // Render live top-down vehicle art scaled up cleanly
+    try {
+      ctx = g;
+      g.save();
+      g.translate(cssW * 0.48, cssH * 0.52);
+      const spec = CAR_PRESETS[carKey] || CAR_PRESETS.AE86;
+      const previewScale = spec.isBike ? 2.15 : (spec.isF1 ? 2.05 : 2.22);
+      g.scale(previewScale, previewScale);
+      drawCarSprite(0, 0, -0.22, 0, false, null, 0, spec.isBike ? 0.14 : 0, 0, carKey, 0.55, 0, 0);
+      g.restore();
+    } finally {
+      ctx = mainCtx;
+    }
+
+    g.restore();
+  }
+
+  function renderGarageSelector() {
+    const spec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    const tierObj = CAR_TIERS.find((t) => t.id === activeGarageTierId) || CAR_TIERS[0];
+
+    if (dom.garageTierRail) {
+      dom.garageTierRail.innerHTML = '';
+      for (const tier of CAR_TIERS) {
+        const isActive = tier.id === tierObj.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tier-btn${isActive ? ' active' : ''}`;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.dataset.tier = tier.id;
+        btn.innerHTML = `
+          <div class="tier-btn-head">
+            <span class="tier-name">${tier.name}</span>
+            <span class="tier-code">${tier.code}</span>
+          </div>
+          <span class="tier-sub">${tier.subtitle}</span>
+        `;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { audio.init(); } catch {}
+          activeGarageTierId = tier.id;
+          if (!tier.cars.includes(selectedCarKey)) {
+            selectCar(tier.cars[0], false);
+          } else {
+            renderGarageSelector();
+          }
+          btn.blur();
+        });
+        dom.garageTierRail.appendChild(btn);
+      }
+    }
+
+    if (dom.garageCarStrip) {
+      dom.garageCarStrip.innerHTML = '';
+      dom.garageCarStrip.classList.toggle('cols-2', tierObj.cars.length <= 2);
+      for (const carKey of tierObj.cars) {
+        const cSpec = CAR_PRESETS[carKey];
+        if (!cSpec) continue;
+        const isSel = carKey === selectedCarKey;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `garage-car-card${isSel ? ' active' : ''}`;
+        card.id = `btnCar${carKey}`;
+        card.dataset.car = carKey;
+        card.setAttribute('aria-pressed', String(isSel));
+        const dotCls = CAR_DOT_CLASS[carKey] || 'dot-ae86';
+        const stripLabel = cSpec.stripName || cSpec.name;
+        card.innerHTML = `
+          <div class="gcc-top">
+            <span class="gcc-name"><span class="cat-dot ${dotCls}" aria-hidden="true"></span>${stripLabel}</span>
+            <span class="gcc-kmh">${cSpec.topKmh}</span>
+          </div>
+          <span class="gcc-sub">${cSpec.tagline}</span>
+        `;
+        card.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { audio.init(); } catch {}
+          selectCar(carKey, false);
+          card.blur();
+        });
+        dom.garageCarStrip.appendChild(card);
+      }
+    }
+
+    const carTier = CAR_TIERS.find((t) => t.id === spec.tier) || tierObj;
+    if (dom.garagePreviewCaption) {
+      dom.garagePreviewCaption.textContent = `${carTier.code} · ${carTier.name.toUpperCase()}`;
+    }
+    if (dom.garageCarTitle) dom.garageCarTitle.textContent = spec.name;
+    if (dom.garageCarSpeed) dom.garageCarSpeed.innerHTML = `${spec.topKmh} <span>KM/H</span>`;
+    if (dom.carSpecSummary) dom.carSpecSummary.textContent = spec.summary;
+
+    const st = spec.stats || { speed: 60, accel: 60, grip: 60, drift: 60 };
+    if (dom.statBarSpeed) dom.statBarSpeed.style.width = `${st.speed}%`;
+    if (dom.statBarAccel) dom.statBarAccel.style.width = `${st.accel}%`;
+    if (dom.statBarGrip) dom.statBarGrip.style.width = `${st.grip}%`;
+    if (dom.statBarDrift) dom.statBarDrift.style.width = `${st.drift}%`;
+    if (dom.statNumSpeed) dom.statNumSpeed.textContent = String(st.speed);
+    if (dom.statNumAccel) dom.statNumAccel.textContent = String(st.accel);
+    if (dom.statNumGrip) dom.statNumGrip.textContent = String(st.grip);
+    if (dom.statNumDrift) dom.statNumDrift.textContent = String(st.drift);
+
+    renderGaragePreview(selectedCarKey);
+  }
 
   function formatCourseLabel(name) {
     return name
@@ -1199,12 +1426,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     const isTimed = isTimedMode();
     const atmo = getActiveAtmosphere();
 
-    if (dom.btnCarZXRR) dom.btnCarZXRR.classList.toggle('active', selectedCarKey === 'ZXRR');
-    if (dom.btnCarAE86) dom.btnCarAE86.classList.toggle('active', selectedCarKey === 'AE86');
-    if (dom.btnCarRX7) dom.btnCarRX7.classList.toggle('active', selectedCarKey === 'RX7');
-    if (dom.btnCarGTR) dom.btnCarGTR.classList.toggle('active', selectedCarKey === 'GTR');
-    if (dom.btnCarQUATTRO) dom.btnCarQUATTRO.classList.toggle('active', selectedCarKey === 'QUATTRO');
-    if (dom.btnCarF1) dom.btnCarF1.classList.toggle('active', selectedCarKey === 'F1');
+    activeGarageTierId = spec.tier || activeGarageTierId;
+    renderGarageSelector();
 
     for (const cKey of COURSE_ORDER) {
       const btn = dom[`btnTrack${cKey}`];
@@ -1232,12 +1455,11 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.btnTrackHud.textContent = isDaily ? `Daily · ${courseLabel}` : courseLabel;
     }
 
-    if (dom.carSpecSummary) {
-      dom.carSpecSummary.textContent = spec.summary;
-    }
     if (dom.btnCarHud) {
       dom.btnCarHud.textContent = spec.short;
       dom.btnCarHud.classList.toggle('quattro-on', !!spec.isRally);
+      dom.btnCarHud.classList.toggle('gt3-on', !!spec.isGT3);
+      dom.btnCarHud.classList.toggle('hyper-on', !!spec.isHyper);
       dom.btnCarHud.classList.toggle('f1-on', !!spec.isF1);
       dom.btnCarHud.classList.toggle('bike-on', !!spec.isBike);
     }
@@ -1359,10 +1581,17 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
 
     if (announce) {
-      const sub = key === 'F1'
+      const chosen = CAR_PRESETS[key];
+      const sub = chosen.isF1
         ? 'Grand Prix V10 Spec'
-        : (key === 'ZXRR' ? 'MotoGP 2-Wheel Spec' : (key === 'QUATTRO' ? 'Group B Rally Legend' : 'Vehicle Switched'));
-      showBannerToast(sub, CAR_PRESETS[key].name, 1300);
+        : (chosen.isBike
+          ? 'MotoGP 2-Wheel Spec'
+          : (chosen.isHyper
+            ? 'Hypercar Aero Spec'
+            : (chosen.isGT3
+              ? 'GT3 Endurance Spec'
+              : (chosen.isRally ? 'Group B Rally Legend' : 'Touge Street Spec'))));
+      showBannerToast(sub, chosen.name, 1300);
     }
   }
 
@@ -2194,17 +2423,18 @@ function getCarGhostStorageKey(courseId, carKey) {
 
       car.bodyRoll = leanNorm;
     } else {
+      const isAero = Boolean(spec.isF1 || spec.isHyper);
       const steerBuildRate = steerTarget !== 0 ? spec.steerRate : (spec.steerRate * 1.6);
       car.steer += (steerTarget - car.steer) * Math.min(1, steerBuildRate * dt);
-      const shapedSteer = Math.sign(car.steer) * Math.pow(Math.abs(car.steer), spec.isF1 ? 1.08 : 1.25);
+      const shapedSteer = Math.sign(car.steer) * Math.pow(Math.abs(car.steer), isAero ? 1.10 : (spec.isGT3 ? 1.18 : 1.25));
 
-      const speedTurnFactor = Math.min(1, Math.abs(curVF) / (spec.isF1 ? 95 : 130));
+      const speedTurnFactor = Math.min(1, Math.abs(curVF) / (isAero ? 98 : 130));
       const revSign = curVF >= -10 ? 1 : -1;
-      const calmMax = spec.isF1 ? 0.14 : 0.24;
+      const calmMax = spec.isF1 ? 0.14 : (spec.isHyper ? 0.17 : (spec.isGT3 ? 0.20 : 0.24));
       const highSpeedCalm = 1.0 - Math.min(calmMax, (prevSpeed / maxSpeed) * calmMax) * (1 - Math.min(1, absPreSlip * 2));
       let turnRate = spec.turnRate * highSpeedCalm;
 
-      if (brakeInput > 0 && curVF > 90) turnRate *= spec.isF1 ? 1.18 : 1.14;
+      if (brakeInput > 0 && curVF > 90) turnRate *= isAero ? 1.18 : 1.14;
       if (handbrake && curVF > 70) turnRate *= 1.75;
       if (car.inGutter) turnRate *= 1.16;
 
@@ -2224,17 +2454,18 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (handbrake && Math.abs(shapedSteer) > 0.1 && prevSpeed > 90) {
         driftKick = shapedSteer * spec.driftKick * Math.max(0.25, 1 - absPreSlip / 1.12);
       } else if (!spec.isF1 && Math.abs(car.steer) > 0.58 && curVF > 210 && absPreSlip < 0.48) {
-        driftKick = shapedSteer * (spec.driftKick * 0.195);
+        const kickMult = spec.isHyper ? 0.12 : (spec.isGT3 ? 0.155 : 0.195);
+        driftKick = shapedSteer * (spec.driftKick * kickMult);
       }
 
       let casterAssist = 0;
       if (absPreSlip > 0.12 && prevSpeed > 80) {
         const overRotated = absPreSlip > (handbrake ? 1.05 : 0.82);
-        const baseCaster = overRotated ? 2.65 : (spec.isF1 ? 1.8 : 1.08);
+        const baseCaster = overRotated ? 2.65 : (spec.isF1 ? 1.8 : (spec.isHyper ? 1.48 : (spec.isGT3 ? 1.28 : 1.08)));
         casterAssist = Math.sin(preSlip) * baseCaster * ((handbrake && !overRotated) ? 0.22 : 1.0) * (isCounterSteering ? 0.55 : 1.0);
       }
 
-      const angResponse = spec.isF1 ? 18.0 : (handbrake ? 13.5 : 8.0);
+      const angResponse = spec.isF1 ? 18.0 : (spec.isHyper ? 14.5 : (spec.isGT3 ? 11.2 : (handbrake ? 13.5 : 8.0)));
       car.angVel += ((steerYawCmd + driftKick + casterAssist) - car.angVel) * Math.min(1, angResponse * dt);
       car.angle += car.angVel * dt;
 
@@ -2246,14 +2477,15 @@ function getCarGhostStorageKey(courseId, carKey) {
       let accelF = 0;
       car.braking = false; car.handbraking = handbrake;
       if (throttleInput > 0) {
-        const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : 0.56);
+        const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : (spec.isHyper ? 0.46 : (spec.isGT3 ? 0.51 : 0.56)));
         const rallyWetBoost = spec.isRally ? (1.0 + 0.05 * wetness) : 1.0;
         accelF += spec.accel * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0) * rallyWetBoost;
       }
       if (brakeInput > 0) {
         const wetBrakeScale = 1 - wetness * (spec.isRally ? 0.03 : 0.07);
         if (vForward > 18) {
-          accelF -= spec.brakePower * wetBrakeScale * (spec.isF1 ? (1 + (vForward / maxSpeed) * 0.55) : 1.0);
+          const aeroBrake = spec.isF1 ? 0.55 : (spec.isHyper ? 0.36 : (spec.isGT3 ? 0.20 : 0));
+          accelF -= spec.brakePower * wetBrakeScale * (1 + (vForward / maxSpeed) * aeroBrake);
           car.braking = true;
         } else accelF -= 280;
       }
@@ -2265,7 +2497,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       const targetRotor = (car.braking && Math.abs(vForward) > 120) ? Math.min(1, Math.abs(vForward) / 420) : 0;
       car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
 
-      const drag = vForward * 0.30 + vForward * Math.abs(vForward) * (spec.isF1 ? 0.00026 : 0.00037);
+      const aeroDragK = spec.isF1 ? 0.00026 : (spec.isHyper ? 0.00028 : (spec.isGT3 ? 0.00033 : 0.00037));
+      const drag = vForward * 0.30 + vForward * Math.abs(vForward) * aeroDragK;
       vForward = Math.max(-210, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
 
       const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
@@ -2276,7 +2509,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (handbrake) latGrip = spec.hbGrip;
       else if (absSlip > 0.11 || hardCornering) {
         const slideBlend = Math.min(1, Math.max((absSlip - 0.11) / 0.34, hardCornering ? 0.65 : 0));
-        latGrip = (latGrip - 20) - slideBlend * spec.slideGripDrop - ((throttleInput > 0 && !spec.isF1) ? 35 : 0);
+        latGrip = (latGrip - 20) - slideBlend * spec.slideGripDrop - ((throttleInput > 0 && !spec.isF1) ? (spec.isHyper ? 20 : 35) : 0);
       }
       const carRetention = spec.wetGripRetention ?? 0.78;
       if (wetness > 0.001) latGrip *= (1 - wetness * (1 - carRetention));
@@ -2284,10 +2517,11 @@ function getCarGhostStorageKey(courseId, carKey) {
 
       const maxLatStep = latGrip * dt;
       vLat = Math.abs(vLat) <= maxLatStep ? 0 : vLat - Math.sign(vLat) * maxLatStep;
-      vLat *= (1 - (spec.isF1 ? 0.75 : 0.32) * dt);
+      vLat *= (1 - (spec.isF1 ? 0.75 : (spec.isHyper ? 0.58 : (spec.isGT3 ? 0.45 : 0.32))) * dt);
 
       car.leanAngle = 0; car.wheelie = 0;
-      const targetRoll = Math.max(-1, Math.min(1, ((vLat * 0.0032) - (car.angVel * 0.16)) * (spec.isF1 ? 0.25 : 1.0)));
+      const rollScale = spec.isF1 ? 0.25 : (spec.isHyper ? 0.36 : (spec.isGT3 ? 0.54 : 1.0));
+      const targetRoll = Math.max(-1, Math.min(1, ((vLat * 0.0032) - (car.angVel * 0.16)) * rollScale));
       car.bodyRoll += (targetRoll - car.bodyRoll) * Math.min(1, 9.5 * dt);
     }
 
@@ -2300,21 +2534,30 @@ function getCarGhostStorageKey(courseId, carKey) {
     car.speed = Math.hypot(car.vx, car.vy);
     car.slipAngle = car.speed > 25 ? Math.atan2(car.vLat, Math.abs(car.vForward) + 12) : 0;
 
-    // Gearbox, RPM, Backfire & Group B Turbo Flutter
+    // Gearbox, RPM, Backfire & Group B Turbo Flutter (5, 6, 7, 8, or 9 gears)
     const absSpd = Math.abs(car.vForward);
     if (car.vForward < -15) {
       car.gear = 'R';
       car.rpmNorm = Math.min(0.92, 0.25 + (absSpd / 200) * 0.7);
     } else {
-      const tops = spec.gears === 8
-        ? [280, 440, 600, 770, 940, 1110, 1280, 1460]
-        : (spec.gears === 6
-          ? (spec.isBike ? [330, 560, 780, 995, 1205, 1410] : [195, 345, 495, 650, 805, 960].map((v) => v * (maxSpeed / 945)))
-          : [165, 300, 445, 590, 760].map((v) => v * (maxSpeed / 750)));
+      let tops;
+      if (spec.gears === 9) {
+        tops = [215, 345, 480, 620, 765, 915, 1065, 1215, 1375].map((v) => v * (maxSpeed / 1355));
+      } else if (spec.gears === 8) {
+        tops = [280, 440, 600, 770, 940, 1110, 1280, 1460];
+      } else if (spec.gears === 7) {
+        tops = [240, 410, 585, 760, 940, 1125, 1315].map((v) => v * (maxSpeed / 1298));
+      } else if (spec.gears === 6) {
+        tops = spec.isBike
+          ? [330, 560, 780, 995, 1205, 1410]
+          : [195, 345, 495, 650, 805, 960].map((v) => v * (maxSpeed / 945));
+      } else {
+        tops = [165, 300, 445, 590, 760].map((v) => v * (maxSpeed / 750));
+      }
       let g = 1;
       for (let i = 0; i < tops.length - 1; i++) if (absSpd > tops[i] * 0.91) g = i + 2;
       car.gear = g;
-      const gMin = g === 1 ? 0 : tops[g - 2] * (spec.isF1 ? 0.72 : 0.62);
+      const gMin = g === 1 ? 0 : tops[g - 2] * ((spec.isF1 || spec.isHyper) ? 0.72 : 0.62);
       let rpm = 0.22 + ((absSpd - gMin) / Math.max(1, tops[g - 1] - gMin)) * 0.75;
       if (Math.abs(car.slipAngle) > 0.18 && throttleInput > 0) rpm += 0.12;
       car.rpmNorm = Math.max(0.18, Math.min(0.99, rpm));
@@ -2324,8 +2567,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     const liftedAtBoostRpm = car.prevThrottle > 0 && throttleInput === 0 && car.rpmNorm > 0.54;
     const shiftedGear = typeof car.gear === 'number' && typeof car.prevGear === 'number' && car.gear !== car.prevGear && car.speed > 175;
     if ((liftedAtHighRpm || shiftedGear) && car.backfireCooldown <= 0) {
-      spawnBackfire(nfx, nfy, nrx, nry, spec.isF1);
-      car.backfireCooldown = spec.isF1 ? 0.22 : (spec.isRally ? 0.26 : 0.34);
+      spawnBackfire(nfx, nfy, nrx, nry, Boolean(spec.isF1 || spec.isHyper));
+      car.backfireCooldown = spec.isF1 ? 0.22 : ((spec.isHyper || spec.isGT3 || spec.isRally) ? 0.26 : 0.34);
     }
     if (spec.isRally && (liftedAtBoostRpm || shiftedGear) && car.flutterCooldown <= 0) {
       audio.playTurboFlutter(Math.max(0.55, car.rpmNorm));
@@ -2338,16 +2581,16 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (gfxQuality !== 'LOW' && car.speed > 90 && tickCount % 2 === 0) {
       const maxLife = car.braking ? 0.36 : 0.22;
       const intensity = Math.min(1, (car.speed - 90) / 380);
-      const tailDist = spec.isF1 ? 25.0 : 21.5;
-      const tailSpan = spec.isF1 ? 8.5 : 7.0;
+      const tailDist = spec.isF1 ? 25.0 : (spec.isHyper ? 23.8 : (spec.isGT3 ? 22.8 : 21.5));
+      const tailSpan = spec.isF1 ? 8.5 : ((spec.isHyper || spec.isGT3) ? 8.2 : 7.0);
 
       if (spec.isBike) {
         tailTrailC.push({ x: car.x - nfx * 18.5, y: car.y - nfy * 18.5, life: maxLife, maxLife, intensity, braking: car.braking });
       } else {
         tailTrailL.push({ x: car.x - nfx * tailDist - nrx * tailSpan, y: car.y - nfy * tailDist - nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
         tailTrailR.push({ x: car.x - nfx * tailDist + nrx * tailSpan, y: car.y - nfy * tailDist + nry * tailSpan, life: maxLife, maxLife, intensity, braking: car.braking });
-        if (spec.isF1 && (car.braking || (Math.floor(tickCount / 8) % 2 === 0 && throttleInput === 0))) {
-          tailTrailC.push({ x: car.x - nfx * 25.5, y: car.y - nfy * 25.5, life: 0.32, maxLife: 0.32, intensity: 1.0, braking: true });
+        if ((spec.isF1 || spec.isHyper) && (car.braking || (Math.floor(tickCount / 8) % 2 === 0 && throttleInput === 0))) {
+          tailTrailC.push({ x: car.x - nfx * (tailDist + 0.5), y: car.y - nfy * (tailDist + 0.5), life: 0.32, maxLife: 0.32, intensity: 1.0, braking: true });
         }
       }
     }
@@ -2542,8 +2785,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    const lookVelScale = spec.isF1 ? 0.28 : 0.31;
-    const lookFwd = spec.isF1 ? 110 : 80;
+    const lookVelScale = (spec.isF1 || spec.isHyper) ? 0.28 : 0.31;
+    const lookFwd = spec.isF1 ? 110 : (spec.isHyper ? 102 : (spec.isGT3 ? 90 : 80));
     const camFollow = 1 - Math.exp(-9.0 * dt);
     cam.x += ((car.x + car.vx * lookVelScale + Math.cos(car.angle) * lookFwd) - cam.x) * camFollow;
     cam.y += ((car.y + car.vy * lookVelScale + Math.sin(car.angle) * lookFwd) - cam.y) * camFollow;
@@ -3031,6 +3274,260 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
+  function drawGT3Sprite(spec, roll, braking, rotorGlow, headlightScale = 1, rainLevel = 0) {
+    const low = gfxQuality === 'LOW';
+    const isAMG = spec.gt3Model === 'AMG';
+    const len = isAMG ? 23.6 : 22.8;
+    const wid = isAMG ? 12.2 : 12.0;
+
+    // Yellow endurance GT3 LED headlight beams
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const wetMix = Math.max(0, Math.min(1, rainLevel));
+    const beamAlpha = Math.min(0.48, (0.32 + 0.06 * wetMix) * headlightScale);
+    if (low) {
+      ctx.fillStyle = `rgba(254, 240, 138, ${(beamAlpha * 0.38).toFixed(3)})`;
+      ctx.beginPath(); ctx.moveTo(len, -8.5); ctx.lineTo(265, -58); ctx.lineTo(265, 58); ctx.lineTo(len, 8.5); ctx.closePath(); ctx.fill();
+    } else {
+      const beamGrad = ctx.createLinearGradient(len - 2, 0, 275, 0);
+      beamGrad.addColorStop(0, `rgba(254, 240, 138, ${beamAlpha.toFixed(3)})`);
+      beamGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = beamGrad;
+      for (const yOff of [-8, 8]) {
+        ctx.beginPath(); ctx.moveTo(len, yOff); ctx.lineTo(275, yOff - 48); ctx.lineTo(275, yOff + 48); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+    ctx.beginPath(); ctx.roundRect(-len - 2, -wid - 1 + roll * 1.8, len * 2 + 4, wid * 2 + 2, 5); ctx.fill();
+
+    // Glowing carbon-ceramic brake rotors
+    if (rotorGlow > 0.06) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 72, 24, ${rotorGlow * 0.8})`;
+      for (const [wx, wy] of [[13, -wid], [13, wid], [-14, -wid], [-14, wid]]) {
+        ctx.beginPath(); ctx.arc(wx, wy, 4.0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Exposed carbon front splitter & dive planes
+    ctx.fillStyle = '#0c1018';
+    ctx.beginPath(); ctx.roundRect(len - 3, -wid - 0.6, 5.2, wid * 2 + 1.2, 2); ctx.fill();
+    ctx.fillStyle = spec.accentColor || '#f8fafc';
+    ctx.fillRect(len + 0.6, -wid - 0.3, 1.3, 4.2);
+    ctx.fillRect(len + 0.6, wid - 3.9, 1.3, 4.2);
+
+    // Wide flared GT3 fenders & body shell
+    ctx.fillStyle = spec.trimColor;
+    ctx.beginPath(); ctx.roundRect(-len, -wid, len * 2, wid * 2, 4.5); ctx.fill();
+    ctx.fillStyle = spec.bodyColor;
+    ctx.beginPath(); ctx.roundRect(-len + 1.6, -wid + 1.1, len * 2 - 3.2, wid * 2 - 2.2, 3.8); ctx.fill();
+
+    // Center & side GT3 racing livery stripes
+    ctx.fillStyle = spec.accentColor || '#f8fafc';
+    if (isAMG) {
+      ctx.fillRect(-len + 3, -wid + 1.4, len * 2 - 6, 2.0);
+      ctx.fillRect(-len + 3, wid - 3.4, len * 2 - 6, 2.0);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(4, -3.2, len - 6, 6.4);
+      ctx.fillStyle = spec.accentColor;
+      ctx.fillRect(4, -0.9, len - 6, 1.8);
+    } else {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-len + 3, -4.4, len * 2 - 6, 8.8);
+      ctx.fillStyle = spec.accentColor;
+      ctx.fillRect(-len + 3, -5.4, len * 2 - 6, 1.1);
+      ctx.fillRect(-len + 3, 4.3, len * 2 - 6, 1.1);
+    }
+
+    // Hood radiator extractor vents & front fender louvres
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.85)';
+    if (isAMG) {
+      ctx.fillRect(10.5, -7.8, 7.0, 2.6);
+      ctx.fillRect(10.5, 5.2, 7.0, 2.6);
+    } else {
+      ctx.fillRect(12.0, -5.5, 5.2, 11.0);
+    }
+    ctx.fillRect(11.5, -wid + 1.6, 5.5, 1.2);
+    ctx.fillRect(11.5, wid - 2.8, 5.5, 1.2);
+
+    // Yellow GT3 endurance headlamps
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(len - 3.6, -wid + 2.0, 3.2, 4.2);
+    ctx.fillRect(len - 3.6, wid - 6.2, 3.2, 4.2);
+
+    // Cabin greenhouse (set back on AMG long-hood, centered on 911 GT3)
+    const rShift = roll * 1.6;
+    const cabX = isAMG ? -15.5 : -13.0;
+    const cabLen = isAMG ? 21.5 : 22.5;
+    ctx.fillStyle = '#0c111d';
+    ctx.beginPath(); ctx.roundRect(cabX, -8.4 + rShift * 0.6, cabLen, 16.8, 3.2); ctx.fill();
+    ctx.fillStyle = spec.roofColor;
+    ctx.beginPath(); ctx.roundRect(cabX + 4.0, -6.5 + rShift, 11.5, 13.0, 2); ctx.fill();
+    // Roof safety number plate
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(cabX + 7.2, -3.4 + rShift, 5.0, 6.8);
+
+    // Wide carbon swan-neck GT3 rear wing & endplates
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(-len - 2.4, -wid - 0.5, 4.8, wid * 2 + 1.0);
+    ctx.fillStyle = spec.accentColor || '#f8fafc';
+    ctx.fillRect(-len - 2.8, -wid - 0.9, 5.8, 1.5);
+    ctx.fillRect(-len - 2.8, wid - 0.6, 5.8, 1.5);
+    // Swan-neck uprights
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-len + 1.4, -4.6, 3.2, 1.2);
+    ctx.fillRect(-len + 1.4, 3.4, 3.2, 1.2);
+
+    // Full-width GT3 LED tailbar
+    ctx.fillStyle = braking ? '#ff1e42' : '#9c162b';
+    ctx.fillRect(-len - 0.5, -9.4, 2.0, 18.8);
+    if (braking && !low) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const brkGrad = ctx.createRadialGradient(-len - 1, 0, 2, -len - 5, 0, 32);
+      brkGrad.addColorStop(0, 'rgba(255, 30, 66, 0.72)');
+      brkGrad.addColorStop(1, 'rgba(255, 30, 66, 0)');
+      ctx.fillStyle = brkGrad;
+      ctx.beginPath(); ctx.arc(-len - 1, 0, 32, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawHypercarSprite(spec, roll, braking, rotorGlow, headlightScale = 1, rainLevel = 0) {
+    const low = gfxQuality === 'LOW';
+    const isValkyrie = spec.hyperModel === 'VALKYRIE';
+    const len = isValkyrie ? 24.8 : 24.4;
+    const wid = isValkyrie ? 12.6 : 12.4;
+
+    // Crisp laser-white hypercar headlight beams
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const wetMix = Math.max(0, Math.min(1, rainLevel));
+    const beamAlpha = Math.min(0.48, (0.34 + 0.05 * wetMix) * headlightScale);
+    if (low) {
+      ctx.fillStyle = `rgba(224, 242, 254, ${(beamAlpha * 0.38).toFixed(3)})`;
+      ctx.beginPath(); ctx.moveTo(len, -8); ctx.lineTo(285, -58); ctx.lineTo(285, 58); ctx.lineTo(len, 8); ctx.closePath(); ctx.fill();
+    } else {
+      const beamGrad = ctx.createLinearGradient(len - 2, 0, 290, 0);
+      beamGrad.addColorStop(0, `rgba(224, 242, 254, ${beamAlpha.toFixed(3)})`);
+      beamGrad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+      ctx.fillStyle = beamGrad;
+      for (const yOff of [-8, 8]) {
+        ctx.beginPath(); ctx.moveTo(len, yOff); ctx.lineTo(290, yOff - 48); ctx.lineTo(290, yOff + 48); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.beginPath(); ctx.roundRect(-len - 2, -wid - 1 + roll * 1.4, len * 2 + 4, wid * 2 + 2, 7); ctx.fill();
+
+    // Carbon-ceramic rotor glow
+    if (rotorGlow > 0.06) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 80, 28, ${rotorGlow * 0.82})`;
+      for (const [wx, wy] of [[14, -wid], [14, wid], [-14, -wid], [-14, wid]]) {
+        ctx.beginPath(); ctx.arc(wx, wy, 4.1, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Exposed carbon Venturi underfloor & front aero splitter
+    ctx.fillStyle = '#0a0f18';
+    ctx.beginPath();
+    ctx.moveTo(len + 2.4, -7.5);
+    ctx.lineTo(len - 2.0, -wid - 0.4);
+    ctx.lineTo(-len - 1.5, -wid + 0.5);
+    ctx.lineTo(-len - 1.5, wid - 0.5);
+    ctx.lineTo(len - 2.0, wid + 0.4);
+    ctx.lineTo(len + 2.4, 7.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sculpted hypercar body shell (tapered teardrop nose & pinched waist)
+    ctx.fillStyle = spec.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(len + 0.6, -5.8);
+    ctx.quadraticCurveTo(len - 2, -wid + 0.4, 8, -wid + 0.6);
+    ctx.quadraticCurveTo(-2, -wid + 2.4, -10, -wid + 0.8);
+    ctx.lineTo(-len + 1, -wid + 2.0);
+    ctx.lineTo(-len + 1, wid - 2.0);
+    ctx.lineTo(-10, wid - 0.8);
+    ctx.quadraticCurveTo(-2, wid - 2.4, 8, wid - 0.6);
+    ctx.quadraticCurveTo(len - 2, wid - 0.4, len + 0.6, 5.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Deep dark Venturi side channels / air intakes
+    ctx.fillStyle = '#0c121e';
+    ctx.beginPath();
+    ctx.roundRect(-8.5, -wid + 0.9, 15.5, 3.0, 1.5);
+    ctx.roundRect(-8.5, wid - 3.9, 15.5, 3.0, 1.5);
+    ctx.fill();
+
+    // Exposed carbon center spine & engine louver bay
+    ctx.fillStyle = '#111622';
+    ctx.beginPath();
+    ctx.roundRect(-len + 2.2, -4.6, len * 1.32, 9.2, 3);
+    ctx.fill();
+
+    // Teardrop fighter-jet glass canopy
+    const rShift = roll * 1.2;
+    ctx.fillStyle = '#060a12';
+    ctx.beginPath();
+    ctx.ellipse(2.5, rShift * 0.7, 11.2, isValkyrie ? 5.6 : 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(6.5, rShift * 0.7, 5.2, -1.05, 1.05);
+    ctx.stroke();
+
+    // Accent aero trim & model-specific rear aero
+    if (isValkyrie) {
+      // Valkyrie AMR Pro: central dorsal shark fin + full-width active AMR wing
+      ctx.fillStyle = spec.bodyColor;
+      ctx.fillRect(-len + 2, -1.1 + rShift * 0.5, 14.5, 2.2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-len - 2.2, -wid - 0.3, 4.6, wid * 2 + 0.6);
+      ctx.fillStyle = spec.bodyColor;
+      ctx.fillRect(-len - 2.5, -wid - 0.6, 5.4, 1.4);
+      ctx.fillRect(-len - 2.5, wid - 0.8, 5.4, 1.4);
+    } else {
+      // Jesko Absolut: low-drag longtail with iconic twin F-15 vertical rear fins
+      ctx.fillStyle = spec.accentColor || '#fed7aa';
+      ctx.fillRect(-len + 3, -0.7, 12, 1.4);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-len - 2.8, -5.8, 8.8, 1.7);
+      ctx.fillRect(-len - 2.8, 4.1, 8.8, 1.7);
+      ctx.fillStyle = spec.bodyColor;
+      ctx.fillRect(-len - 2.8, -5.8, 4.2, 0.9);
+      ctx.fillRect(-len - 2.8, 4.9, 4.2, 0.9);
+    }
+
+    // Razor LED headlamp blades
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(len - 5.2, -wid + 2.4, 4.5, 1.8);
+    ctx.fillRect(len - 5.2, wid - 4.2, 4.5, 1.8);
+
+    // Rear diffuser & LED tail blades
+    ctx.fillStyle = braking ? '#ff1e42' : '#9c162b';
+    ctx.fillRect(-len - 0.2, -9.2, 2.2, 5.6);
+    ctx.fillRect(-len - 0.2, 3.6, 2.2, 5.6);
+    if (braking && !low) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const brkGrad = ctx.createRadialGradient(-len - 2, 0, 2, -len - 6, 0, 34);
+      brkGrad.addColorStop(0, 'rgba(255, 30, 66, 0.78)');
+      brkGrad.addColorStop(1, 'rgba(255, 30, 66, 0)');
+      ctx.fillStyle = brkGrad;
+      ctx.beginPath(); ctx.arc(-len - 2, 0, 34, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawCarSprite(
     x, y, angle, roll, braking, ghostMode,
     rotorGlow = 0, lean = 0, wheelie = 0,
@@ -3051,6 +3548,12 @@ function getCarGhostStorageKey(courseId, carKey) {
       } else if (spec.isF1) {
         ctx.beginPath(); ctx.roundRect(-25, -12, 50, 24, 5); ctx.fill(); ctx.stroke();
         ctx.strokeRect(-10, -5, 20, 10);
+      } else if (spec.isHyper) {
+        ctx.beginPath(); ctx.roundRect(-24.5, -12.4, 49, 24.8, 7); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(2, 0, 10, 5.5, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (spec.isGT3) {
+        ctx.beginPath(); ctx.roundRect(-23.5, -12, 47, 24, 4); ctx.fill(); ctx.stroke();
+        ctx.strokeRect(-11, -7.5, 19, 15);
       } else if (spec.isRally) {
         ctx.beginPath(); ctx.roundRect(-23.5, -12, 47, 24, 3); ctx.fill(); ctx.stroke();
         ctx.strokeRect(-10, -8, 17, 16);
@@ -3065,6 +3568,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (spec.isF1) { drawF1Sprite(braking, rotorGlow, headlightScale, activeTick); ctx.restore(); return; }
     if (spec.isBike) { drawMotoGPSprite(lean, braking, rotorGlow, wheelie, headlightScale); ctx.restore(); return; }
     if (spec.isRally) { drawQuattroSprite(roll, braking, rotorGlow, headlightScale); ctx.restore(); return; }
+    if (spec.isGT3) { drawGT3Sprite(spec, roll, braking, rotorGlow, headlightScale, rainLevel); ctx.restore(); return; }
+    if (spec.isHyper) { drawHypercarSprite(spec, roll, braking, rotorGlow, headlightScale, rainLevel); ctx.restore(); return; }
 
     const low = gfxQuality === 'LOW';
     ctx.save();
@@ -4153,12 +4658,14 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (!isDown || e.repeat) return;
 
     if (!(overlayOpen && activeModalTab === 'LEADERBOARD')) {
-      if (code === 'Digit1') selectCar('AE86', !overlayOpen);
-      else if (code === 'Digit2') selectCar('RX7', !overlayOpen);
-      else if (code === 'Digit3') selectCar('GTR', !overlayOpen);
-      else if (code === 'Digit4') selectCar('QUATTRO', !overlayOpen);
-      else if (code === 'Digit5') selectCar('F1', !overlayOpen);
-      else if (code === 'Digit6') selectCar('ZXRR', !overlayOpen);
+      const digitMap = {
+        Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4,
+        Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9
+      };
+      if (Object.prototype.hasOwnProperty.call(digitMap, code)) {
+        const key = CAR_ORDER[digitMap[code]];
+        if (key) selectCar(key, !overlayOpen);
+      }
     }
 
     if (code === 'KeyT') {
@@ -4362,12 +4869,6 @@ function getCarGhostStorageKey(courseId, carKey) {
     selectCourse(COURSE_ORDER[nextIdx], true);
   });
 
-  bindBtn(dom.btnCarAE86, () => selectCar('AE86'));
-  bindBtn(dom.btnCarRX7, () => selectCar('RX7'));
-  bindBtn(dom.btnCarGTR, () => selectCar('GTR'));
-  bindBtn(dom.btnCarQUATTRO, () => selectCar('QUATTRO'));
-  bindBtn(dom.btnCarF1, () => selectCar('F1'));
-  bindBtn(dom.btnCarZXRR, () => selectCar('ZXRR'));
   bindBtn(dom.btnWeatherDry, () => setWeather(false));
   bindBtn(dom.btnWeatherRain, () => setWeather(true));
   bindBtn(dom.btnPaceOn, () => setPaceNotes(true));

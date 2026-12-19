@@ -591,76 +591,276 @@ export class TougeAudio {
   }
 
   // ==========================================================================
-  // 4. NÜRBURGRING NORDSCHLEIFE ("The Green Hell" Point-to-Point Touristenfahrten)
+  // 4. REAL NÜRBURGRING NORDSCHLEIFE (True 20.8 km Green Hell Circuit Layout)
   // ==========================================================================
+  function evalCentripetalCatmullRom(p0, p1, p2, p3, u) {
+    const alpha = 0.5;
+    const d01 = Math.max(1e-3, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+    const d12 = Math.max(1e-3, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const d23 = Math.max(1e-3, Math.hypot(p3.x - p2.x, p3.y - p2.y));
+
+    const t0 = 0;
+    const t1 = t0 + Math.pow(d01, alpha);
+    const t2 = t1 + Math.pow(d12, alpha);
+    const t3 = t2 + Math.pow(d23, alpha);
+    const t = t1 + (t2 - t1) * u;
+
+    const lerpPt = (a, b, ta, tb) => {
+      const denom = Math.max(1e-6, tb - ta);
+      const w = (t - ta) / denom;
+      return { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w };
+    };
+
+    const A1 = lerpPt(p0, p1, t0, t1);
+    const A2 = lerpPt(p1, p2, t1, t2);
+    const A3 = lerpPt(p2, p3, t2, t3);
+    const B1 = lerpPt(A1, A2, t0, t2);
+    const B2 = lerpPt(A2, A3, t1, t3);
+    return lerpPt(B1, B2, t1, t2);
+  }
+
+  function buildSplineCourse(waypoints, scalePx, meta) {
+    // 1. Sample dense curve across centripetal Catmull-Rom spans
+    const pts = waypoints.map((w) => ({
+      x: w.x * scalePx,
+      y: w.y * scalePx,
+      hw: w.hw || 120,
+      sectorId: w.sectorId || 0,
+      sectorName: w.sectorName || 'TRACK',
+      lamp: Boolean(w.lamp)
+    }));
+
+    const dense = [];
+    const subPerSeg = 26;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const startK = i === 0 ? 0 : 1;
+      for (let k = startK; k <= subPerSeg; k++) {
+        const u = k / subPerSeg;
+        const pos = evalCentripetalCatmullRom(p0, p1, p2, p3, u);
+        dense.push({
+          x: pos.x,
+          y: pos.y,
+          hw: p1.hw + (p2.hw - p1.hw) * u,
+          sectorId: u < 0.5 ? p1.sectorId : p2.sectorId,
+          sectorName: u < 0.5 ? p1.sectorName : p2.sectorName,
+          lamp: u < 0.5 ? p1.lamp : p2.lamp
+        });
+      }
+    }
+
+    // 2. Resample to uniform NODE_STEP arc length
+    const cumS = [0];
+    for (let i = 1; i < dense.length; i++) {
+      cumS.push(cumS[i - 1] + Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y));
+    }
+    const totalLen = cumS[cumS.length - 1];
+    const count = Math.max(120, Math.floor(totalLen / NODE_STEP));
+
+    const sampled = [];
+    let j = 0;
+    for (let i = 0; i <= count; i++) {
+      const targetS = (i / count) * totalLen;
+      while (j < cumS.length - 2 && cumS[j + 1] < targetS) j++;
+      const segLen = Math.max(1e-5, cumS[j + 1] - cumS[j]);
+      const a = Math.max(0, Math.min(1, (targetS - cumS[j]) / segLen));
+      const pA = dense[j];
+      const pB = dense[j + 1];
+      sampled.push({
+        x: pA.x + (pB.x - pA.x) * a,
+        y: pA.y + (pB.y - pA.y) * a,
+        hw: pA.hw + (pB.hw - pA.hw) * a,
+        s: targetS,
+        sectorId: a < 0.5 ? pA.sectorId : pB.sectorId,
+        sectorName: a < 0.5 ? pA.sectorName : pB.sectorName,
+        lamp: a < 0.5 ? pA.lamp : pB.lamp
+      });
+    }
+
+    // 2b. Gentle interior Laplacian smoothing to keep inner guardrail radius safely above road halfWidth
+    const smoothPasses = meta.smoothPasses ?? 10;
+    const lockMargin = 18;
+    for (let pass = 0; pass < smoothPasses; pass++) {
+      const nextX = new Float64Array(sampled.length);
+      const nextY = new Float64Array(sampled.length);
+      for (let i = 0; i < sampled.length; i++) {
+        if (i < lockMargin || i >= sampled.length - lockMargin) {
+          nextX[i] = sampled[i].x;
+          nextY[i] = sampled[i].y;
+        } else {
+          nextX[i] = sampled[i].x * 0.5 + (sampled[i - 1].x + sampled[i + 1].x) * 0.25;
+          nextY[i] = sampled[i].y * 0.5 + (sampled[i - 1].y + sampled[i + 1].y) * 0.25;
+        }
+      }
+      for (let i = lockMargin; i < sampled.length - lockMargin; i++) {
+        sampled[i].x = nextX[i];
+        sampled[i].y = nextY[i];
+      }
+    }
+    sampled[0].s = 0;
+    for (let i = 1; i < sampled.length; i++) {
+      sampled[i].s = sampled[i - 1].s + Math.hypot(sampled[i].x - sampled[i - 1].x, sampled[i].y - sampled[i - 1].y);
+    }
+
+    // 3. Build TrackBuilder-compatible node objects with exact tangents, normals & curvature
+    const nodes = [];
+    for (let i = 0; i < sampled.length; i++) {
+      const prev = sampled[Math.max(0, i - 1)];
+      const cur = sampled[i];
+      const next = sampled[Math.min(sampled.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dy = next.y - prev.y;
+      const angle = Math.atan2(dy, dx);
+      const tx = Math.cos(angle);
+      const ty = Math.sin(angle);
+      const nx = -ty;
+      const ny = tx;
+
+      const h1 = Math.sin(i * 12.9898) * 43758.5453;
+      const r1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(i * 78.233 + 3.1) * 29432.123;
+      const r2 = h2 - Math.floor(h2);
+
+      nodes.push({
+        id: i,
+        x: cur.x,
+        y: cur.y,
+        angle,
+        tx,
+        ty,
+        nx,
+        ny,
+        kappa: 0,
+        s: cur.s,
+        halfWidth: cur.hw,
+        sectorId: cur.sectorId,
+        sectorName: cur.sectorName,
+        hasLamp: (i % 18 === 0) || (cur.lamp && i % 9 === 0),
+        marker: null,
+        treeL: (i % 2 === 0) ? (cur.hw + 52 + r1 * 125) : 0,
+        treeR: (i % 2 === 1) ? (cur.hw + 52 + r2 * 125) : 0,
+        treeScale: 0.78 + r1 * 0.55
+      });
+    }
+
+    // Compute smooth curvature kappa = dAngle / ds
+    for (let i = 1; i < nodes.length - 1; i++) {
+      let dAng = nodes[i + 1].angle - nodes[i - 1].angle;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      const ds = Math.max(1e-3, nodes[i + 1].s - nodes[i - 1].s);
+      nodes[i].kappa = dAng / ds;
+    }
+
+    const startNodeIdx = 22;
+    const finishNodeIdx = nodes.length - 28;
+    nodes[startNodeIdx - 5].marker = 'START_BARRICADE';
+    nodes[startNodeIdx + 3].marker = 'START_GANTRY';
+    nodes[finishNodeIdx].marker = 'FINISH_GANTRY';
+    nodes[finishNodeIdx + 12].marker = 'END_BARRICADE';
+
+    return {
+      ...meta,
+      nodes,
+      bounds: computeBounds(nodes),
+      startNodeIdx,
+      finishNodeIdx,
+      startS: nodes[startNodeIdx].s,
+      finishS: nodes[finishNodeIdx].s
+    };
+  }
+
   function buildNurburgringTrack() {
-    const tb = new TrackBuilder(false);
-    const hw = 120;
-    const extraRear = 18;
-    tb.reset(hw, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+    const hw = 122;
+    // Real Nürburgring Nordschleife (20.832 km) clockwise GPS-proportioned silhouette:
+    // T13 Start -> Sabine-Schmitz-Kurve -> Hatzenbach -> Hocheichen -> Flugplatz ->
+    // Schwedenkreuz -> Aremberg -> Fuchsröhre -> Adenauer Forst -> Metzgesfeld ->
+    // Kallenhard -> Wehrseifen -> Ex-Mühle -> Bergwerk -> Kesselchen -> Klostertal ->
+    // Caracciola-Karussell -> Hohe Acht -> Wippermann -> Eschbach -> Brünnchen ->
+    // Pflanzgarten -> Schwalbenschwanz -> Galgenkopf -> Döttinger Höhe -> Tiergarten
+    const waypoints = [
+      // T13 Start Straight heading SW toward Sabine-Schmitz-Kurve
+      { x: -0.22, y: 0.48, hw: hw + 8, sectorId: 0, sectorName: 'T13 START STRAIGHT', lamp: true },
+      { x: -0.58, y: 0.72, hw: hw + 6, sectorId: 0, sectorName: 'T13 START STRAIGHT', lamp: true },
+      { x: -0.96, y: 0.86, hw: hw + 2, sectorId: 0, sectorName: 'SABINE-SCHMITZ-KURVE', lamp: true },
+      // Hatzenbach Esses (SW technical lobe)
+      { x: -1.32, y: 0.70, hw, sectorId: 1, sectorName: 'HATZENBACH ENTRY', lamp: true },
+      { x: -1.52, y: 0.36, hw: hw - 4, sectorId: 1, sectorName: 'HATZENBACH ESSES', lamp: true },
+      { x: -1.42, y: 0.00, hw: hw - 4, sectorId: 1, sectorName: 'HATZENBACH ESSES', lamp: true },
+      { x: -1.72, y: -0.32, hw: hw - 4, sectorId: 1, sectorName: 'HATZENBACH BOW', lamp: true },
+      // Hocheichen -> Quiddelbacher Höhe -> Flugplatz
+      { x: -1.92, y: -0.74, hw, sectorId: 2, sectorName: 'HOCHEICHEN', lamp: true },
+      { x: -1.70, y: -1.20, hw, sectorId: 2, sectorName: 'QUIDDELBACHER HÖHE' },
+      { x: -1.52, y: -1.68, hw: hw + 2, sectorId: 2, sectorName: 'FLUGPLATZ CREST', lamp: true },
+      { x: -1.14, y: -2.02, hw, sectorId: 2, sectorName: 'FLUGPLATZ DOUBLE-R', lamp: true },
+      // Schwedenkreuz flat-out kink -> Aremberg right hairpin
+      { x: -0.68, y: -2.42, hw: hw + 4, sectorId: 3, sectorName: 'SCHWEDENKREUZ', lamp: true },
+      { x: -0.44, y: -2.96, hw: hw + 2, sectorId: 3, sectorName: 'SCHWEDENKREUZ KINK', lamp: true },
+      { x: -0.06, y: -3.38, hw, sectorId: 3, sectorName: 'AREMBERG', lamp: true },
+      { x: 0.42, y: -3.20, hw, sectorId: 3, sectorName: 'AREMBERG EXIT', lamp: true },
+      // Fuchsröhre plunging compression valley -> Adenauer Forst chicane
+      { x: 0.72, y: -2.74, hw: hw - 4, sectorId: 4, sectorName: 'FUCHSRÖHRE', lamp: true },
+      { x: 1.12, y: -2.44, hw: hw - 4, sectorId: 4, sectorName: 'FUCHSRÖHRE DIP', lamp: true },
+      { x: 1.56, y: -2.62, hw, sectorId: 4, sectorName: 'ADENAUER CLIMB' },
+      { x: 1.72, y: -3.08, hw: hw - 6, sectorId: 4, sectorName: 'ADENAUER FORST L', lamp: true },
+      { x: 1.48, y: -3.50, hw: hw - 6, sectorId: 4, sectorName: 'ADENAUER FORST R', lamp: true },
+      // Metzgesfeld -> Kallenhard
+      { x: 1.82, y: -3.92, hw, sectorId: 5, sectorName: 'METZGESFELD', lamp: true },
+      { x: 2.16, y: -4.34, hw, sectorId: 5, sectorName: 'METZGESFELD SWEEP', lamp: true },
+      { x: 2.66, y: -4.42, hw, sectorId: 5, sectorName: 'KALLENHARD', lamp: true },
+      { x: 2.98, y: -4.04, hw: hw - 4, sectorId: 5, sectorName: 'MISS-HIT-MISS', lamp: true },
+      // Wehrseifen -> Breitscheid -> Ex-Mühle -> Bergwerk
+      { x: 3.30, y: -3.66, hw: hw - 6, sectorId: 6, sectorName: 'WEHRSEIFEN DROP', lamp: true },
+      { x: 3.68, y: -3.68, hw: hw - 6, sectorId: 6, sectorName: 'WEHRSEIFEN', lamp: true },
+      { x: 4.02, y: -3.38, hw: hw - 4, sectorId: 6, sectorName: 'BREITSCHEID BRIDGE', lamp: true },
+      { x: 4.44, y: -3.44, hw, sectorId: 6, sectorName: 'EX-MÜHLE', lamp: true },
+      { x: 4.86, y: -3.54, hw, sectorId: 7, sectorName: 'BERGWERK', lamp: true },
+      { x: 5.22, y: -3.18, hw, sectorId: 7, sectorName: 'BERGWERK EXIT', lamp: true },
+      // Kesselchen uphill flat-out blast -> Klostertal -> Steilstrecke
+      { x: 5.66, y: -2.90, hw: hw + 4, sectorId: 7, sectorName: 'KESSELCHEN BLAST' },
+      { x: 6.18, y: -2.74, hw: hw + 4, sectorId: 7, sectorName: 'MUTKURVE', lamp: true },
+      { x: 6.66, y: -2.44, hw: hw + 2, sectorId: 8, sectorName: 'KLOSTERTAL', lamp: true },
+      { x: 6.86, y: -1.96, hw, sectorId: 8, sectorName: 'STEILSTRECKEN', lamp: true },
+      // Iconic 210° Banked Caracciola-Karussell!
+      { x: 6.46, y: -1.68, hw: hw - 6, sectorId: 8, sectorName: 'KARUSSELL ENTRY', lamp: true },
+      { x: 6.12, y: -1.40, hw: hw - 8, sectorId: 8, sectorName: 'CARACCIOLA KARUSSELL', lamp: true },
+      { x: 6.32, y: -1.04, hw: hw - 8, sectorId: 8, sectorName: 'CARACCIOLA KARUSSELL', lamp: true },
+      // Hohe Acht -> Hedwigshöhe -> Wippermann -> Eschbach
+      { x: 6.76, y: -0.84, hw, sectorId: 9, sectorName: 'HOHE ACHT', lamp: true },
+      { x: 6.66, y: -0.36, hw, sectorId: 9, sectorName: 'HEDWIGSHÖHE', lamp: true },
+      { x: 6.18, y: -0.18, hw, sectorId: 9, sectorName: 'WIPPERMANN', lamp: true },
+      { x: 5.74, y: -0.44, hw: hw - 4, sectorId: 9, sectorName: 'WIPPERMANN ESSES', lamp: true },
+      { x: 5.30, y: -0.14, hw, sectorId: 9, sectorName: 'ESCHBACH', lamp: true },
+      // Brünnchen -> Eiskurve -> Pflanzgarten I & II
+      { x: 4.86, y: -0.26, hw, sectorId: 10, sectorName: 'BRÜNNCHEN 1', lamp: true },
+      { x: 4.50, y: 0.06, hw, sectorId: 10, sectorName: 'BRÜNNCHEN 2', lamp: true },
+      { x: 4.24, y: 0.50, hw, sectorId: 10, sectorName: 'EISKURVE', lamp: true },
+      { x: 3.78, y: 0.66, hw, sectorId: 10, sectorName: 'PFLANZGARTEN I', lamp: true },
+      { x: 3.36, y: 1.02, hw, sectorId: 11, sectorName: 'PFLANZGARTEN JUMP', lamp: true },
+      { x: 2.90, y: 0.98, hw, sectorId: 11, sectorName: 'PFLANZGARTEN II', lamp: true },
+      // Stefan-Bellof-S -> Schwalbenschwanz -> Kleines Karussell -> Galgenkopf
+      { x: 2.52, y: 1.38, hw, sectorId: 11, sectorName: 'STEFAN-BELLOF-S', lamp: true },
+      { x: 2.12, y: 1.66, hw, sectorId: 11, sectorName: 'SCHWALBENSCHWANZ', lamp: true },
+      { x: 1.68, y: 1.88, hw: hw - 4, sectorId: 12, sectorName: 'KLEINES KARUSSELL', lamp: true },
+      { x: 1.24, y: 1.64, hw, sectorId: 12, sectorName: 'GALGENKOPF', lamp: true },
+      // Legendary Long Döttinger Höhe Vmax Straight -> Antoniusbuche -> Tiergarten Finish!
+      { x: 1.12, y: 1.20, hw: hw + 8, sectorId: 13, sectorName: 'DÖTTINGER HÖHE', lamp: true },
+      { x: 0.88, y: 0.90, hw: hw + 10, sectorId: 13, sectorName: 'DÖTTINGER HÖHE', lamp: true },
+      { x: 0.54, y: 0.64, hw: hw + 10, sectorId: 13, sectorName: 'ANTONIUSBUCHE', lamp: true },
+      { x: 0.22, y: 0.42, hw: hw + 8, sectorId: 13, sectorName: 'TIERGARTEN FINISH', lamp: true },
+      { x: -0.02, y: 0.26, hw: hw + 8, sectorId: 13, sectorName: 'TIERGARTEN FINISH', lamp: true }
+    ];
 
-    // Antoniusbuche / Tiergarten Launch
-    tb.appendSegment(520 + extraRear * NODE_STEP, 0, 0, 'TIERGARTEN LAUNCH', hw, true);
-
-    // Hatzenbach Esses
-    tb.appendTurnDeg(42, 340, 1, 'HATZENBACH', hw, true);
-    tb.appendTurnDeg(-52, 310, 1, 'HATZENBACH ESSES', hw, true);
-    tb.appendTurnDeg(46, 320, 1, 'HOCHEICHEN', hw, true);
-    tb.appendSegment(380, 0, 2, 'FLUGPLATZ CREST', hw, false);
-
-    // Schwedenkreuz fast kink into Aremberg right hairpin
-    tb.appendTurnDeg(-34, 620, 2, 'SCHWEDENKREUZ', hw, true);
-    tb.appendSegment(280, 0, 2, 'AREMBERG BRAKING', hw, false);
-    tb.appendTurnDeg(108, 245, 3, 'AREMBERG', hw, true);
-
-    // Fuchsröhre high-speed compression valley + Adenauer Forst chicane
-    tb.appendSegment(420, 0, 3, 'FUCHSRÖHRE', hw - 6, false);
-    tb.appendTurnDeg(-26, 540, 3, 'FUCHSRÖHRE DIP', hw - 6, true);
-    tb.appendSegment(260, 0, 3, 'ADENAUER CLIMB', hw, false);
-    tb.appendTurnDeg(-72, 230, 4, 'ADENAUER FORST L', hw - 8, true);
-    tb.appendTurnDeg(78, 225, 4, 'ADENAUER FORST R', hw - 8, true);
-
-    // Metzgesfeld, Kallenhard & Bergwerk
-    tb.appendSegment(260, 0, 4, 'METZGESFELD', hw, false);
-    tb.appendTurnDeg(-58, 360, 4, 'METZGESFELD SWEEP', hw, true);
-    tb.appendTurnDeg(96, 250, 5, 'KALLENHARD', hw, true);
-    tb.appendSegment(310, 0, 5, 'WEHRSEIFEN DROP', hw, false);
-    tb.appendTurnDeg(-88, 215, 5, 'WEHRSEIFEN', hw - 6, true);
-    tb.appendSegment(240, 0, 6, 'EX-MÜHLE', hw, false);
-    tb.appendTurnDeg(102, 255, 6, 'BERGWERK', hw, true);
-
-    // Kesselchen flat-out blast into the iconic 210-deg Karussell banked bowl!
-    tb.appendSegment(560, 0, 6, 'KESSELCHEN BLAST', hw + 4, false);
-    tb.appendTurnDeg(-32, 650, 6, 'MUTKURVE', hw, true);
-    tb.appendSegment(310, 0, 7, 'KLOSTERTHAL', hw, false);
-    tb.appendTurnDeg(65, 290, 7, 'STEILSTRECKEN APPR', hw, true);
-    tb.appendSegment(150, 0, 7, 'KARUSSELL ENTRY', hw, false);
-    tb.appendTurnDeg(-195, 188, 7, 'CARACCIOLA KARUSSELL', hw - 6, true);
-
-    // Hohe Acht, Wippermann, Brünnchen & Pflanzgarten
-    tb.appendSegment(240, 0, 8, 'HOHE ACHT CLIMB', hw, false);
-    tb.appendTurnDeg(64, 285, 8, 'HOHE ACHT', hw, true);
-    tb.appendTurnDeg(-52, 290, 8, 'WIPPERMANN', hw, true);
-    tb.appendTurnDeg(55, 290, 8, 'ESCHBACH', hw, true);
-    tb.appendSegment(160, 0, 9, 'BRÜNNCHEN ENTRY', hw, false);
-    tb.appendTurnDeg(86, 250, 9, 'BRÜNNCHEN 1', hw, true);
-    tb.appendSegment(110, 0, 9, 'BRÜNNCHEN SHORT', hw, false);
-    tb.appendTurnDeg(72, 265, 9, 'BRÜNNCHEN 2', hw, true);
-
-    tb.appendSegment(360, 0, 10, 'PFLANZGARTEN JUMP', hw, false);
-    tb.appendTurnDeg(-48, 390, 10, 'BELLOF-S', hw, true);
-    tb.appendTurnDeg(44, 410, 10, 'SCHWALBENSCHWANZ', hw, true);
-    tb.appendTurnDeg(-76, 260, 10, 'GALGENKOPF', hw, true);
-
-    // Döttinger Höhe Vmax straight!
-    tb.appendSegment(1450, 0, 11, 'DÖTTINGER HÖHE', hw + 10, true);
-
-    return finalizeCourse(tb, extraRear, {
+    return buildSplineCourse(waypoints, 1140, {
       id: 'NURBURGRING',
       name: 'NORDSCHLEIFE',
-      tag: 'GREEN HELL // KARUSSELL',
+      tag: '20.8 KM // GREEN HELL',
       category: 'GP',
-      hasGutters: true
+      hasGutters: true,
+      smoothPasses: 14
     });
   }
 

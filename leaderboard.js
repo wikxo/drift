@@ -39,7 +39,7 @@ export function unpackKeyMask(mask) {
 
 export const VALID_COURSES = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
 export const DAILY_COURSE_REGEX = /^DAILY_20[2-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$/;
-export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
+export const VALID_CARS = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
 export const DRIVER_NAME_MAX = 16;
 export const DRIVER_NAME_REGEX = /^[a-zA-Z0-9 _-]+$/;
 export const ID_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -48,13 +48,24 @@ export function isValidCourseId(courseId) {
   return typeof courseId === 'string' && (VALID_COURSES.includes(courseId) || DAILY_COURSE_REGEX.test(courseId));
 }
 
+export const CAR_TIERS = [
+  { id: 'TOUGE', code: 'T1', name: 'Touge Street', subtitle: '184–198 km/h', cars: ['AE86', 'RX7', 'GTR'] },
+  { id: 'GT3', code: 'T2', name: 'Rally & GT3', subtitle: '232–276 km/h', cars: ['QUATTRO', 'GT3RS', 'AMGGT3'] },
+  { id: 'HYPER', code: 'T3', name: 'Hypercar', subtitle: '318–332 km/h', cars: ['JESKO', 'VALKYRIE'] },
+  { id: 'PROTO', code: 'T4', name: 'Prototype', subtitle: '342–350 km/h', cars: ['F1', 'ZXRR'] }
+];
+
 export const CAR_META = {
-  AE86: { short: 'AE86', name: 'AE86 TRUENO', classColor: '#eef2f9', accent: '#ff9e2c' },
-  RX7: { short: 'RX-7', name: 'RX-7 FD3S', classColor: '#ffd43b', accent: '#ffd43b' },
-  GTR: { short: 'GT-R', name: 'GT-R R32', classColor: '#9fb0c7', accent: '#7aa7e0' },
-  QUATTRO: { short: 'S1', name: 'QUATTRO S1', classColor: '#facc15', accent: '#facc15' },
-  F1: { short: 'F1-V10', name: 'F1-V10 TROLL', classColor: '#ff4d6d', accent: '#ff2e55' },
-  ZXRR: { short: 'ZX-RR', name: 'ZX-RR MOTOGP', classColor: '#39e75f', accent: '#39e75f' }
+  AE86: { short: 'AE86', name: 'AE86 TRUENO', tier: 'TOUGE', classColor: '#eef2f9', accent: '#ff9e2c' },
+  RX7: { short: 'RX-7', name: 'RX-7 FD3S', tier: 'TOUGE', classColor: '#ffd43b', accent: '#ffd43b' },
+  GTR: { short: 'GT-R', name: 'GT-R R32', tier: 'TOUGE', classColor: '#9fb0c7', accent: '#7aa7e0' },
+  QUATTRO: { short: 'S1', name: 'QUATTRO S1', tier: 'GT3', classColor: '#facc15', accent: '#facc15' },
+  GT3RS: { short: '911 GT3', name: '911 GT3 R', tier: 'GT3', classColor: '#4ade80', accent: '#22c55e' },
+  AMGGT3: { short: 'AMG GT3', name: 'AMG GT3 EVO', tier: 'GT3', classColor: '#2dd4bf', accent: '#14b8a6' },
+  JESKO: { short: 'JESKO', name: 'JESKO ABSOLUT', tier: 'HYPER', classColor: '#fb923c', accent: '#f97316' },
+  VALKYRIE: { short: 'VALKYRIE', name: 'VALKYRIE AMR', tier: 'HYPER', classColor: '#a3e635', accent: '#84cc16' },
+  F1: { short: 'F1-V10', name: 'F1-V10 TROLL', tier: 'PROTO', classColor: '#ff4d6d', accent: '#ff2e55' },
+  ZXRR: { short: 'ZX-RR', name: 'ZX-RR MOTOGP', tier: 'PROTO', classColor: '#39e75f', accent: '#39e75f' }
 };
 
 export function formatTime(sec) {

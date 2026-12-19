@@ -47,7 +47,7 @@ service cloud.firestore {
     function isValidCarKey(carKey) {
       return carKey is string
         && carKey.size() <= 10
-        && carKey in ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
+        && carKey in ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
     }
 
     function isValidWeather(weather) {

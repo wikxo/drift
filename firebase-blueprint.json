@@ -22,7 +22,7 @@
         "carKey": {
           "type": "string",
           "description": "Vehicle chassis identifier.",
-          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "GT3RS", "AMGGT3", "JESKO", "VALKYRIE", "F1", "ZXRR"],
           "maxLength": 10
         },
         "driverName": {
@@ -96,7 +96,7 @@
         "carKey": {
           "type": "string",
           "description": "Vehicle chassis identifier.",
-          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "GT3RS", "AMGGT3", "JESKO", "VALKYRIE", "F1", "ZXRR"],
           "maxLength": 10
         },
         "driverName": {
@@ -176,7 +176,7 @@
         "carKey": {
           "type": "string",
           "description": "Vehicle chassis identifier.",
-          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "F1", "ZXRR"],
+          "enum": ["AE86", "RX7", "GTR", "QUATTRO", "GT3RS", "AMGGT3", "JESKO", "VALKYRIE", "F1", "ZXRR"],
           "maxLength": 10
         },
         "driverName": {

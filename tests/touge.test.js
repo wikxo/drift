@@ -12,6 +12,8 @@ import {
   buildDailyCourse
 } from '../track.js';
 import {
+  VALID_CARS,
+  CAR_TIERS,
   CAR_META,
   isValidCourseId,
   formatTime,
@@ -48,7 +50,7 @@ import {
   computeReplayCamera
 } from '../leaderboard.js';
 
-const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'F1', 'ZXRR'];
+const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
 
 test('all 6 courses build cleanly with valid geometry and no folds', () => {
   assert.equal(COURSE_ORDER.length, 6);
@@ -119,7 +121,7 @@ test('online leaderboard queries rank, filter by car/player, and start clean wit
 
   // Per-car summary
   const summary = getCarClassSummary(entries, CAR_ORDER, 'uid_takumi');
-  assert.equal(summary.length, 6);
+  assert.equal(summary.length, 10);
   assert.equal(summary.find((s) => s.carKey === 'F1').isMyLeader, true);
   assert.equal(summary.find((s) => s.carKey === 'GTR').bestTime, null);
   assert.equal(summary.find((s) => s.carKey === 'QUATTRO').entryCount, 0);
@@ -715,6 +717,71 @@ test('leaderboard replay codec eliminates 10Hz back-and-forth jitter on both leg
     if (err > maxNewErr) maxNewErr = err;
   }
   assert.ok(maxNewErr < 0.12, `New replay jitter too large: ${maxNewErr.toFixed(3)}px`);
+});
+
+test('real Nürburgring Nordschleife has iconic sectors, safe corner radii, and zero overlapping segments', () => {
+  const ring = getCourse('NURBURGRING');
+  assert.equal(ring.id, 'NURBURGRING');
+  assert.ok(ring.nodes.length > 900, 'Nordschleife should have >900 nodes');
+  assert.ok(ring.finishS - ring.startS > 24000, 'Nordschleife race length should exceed 24,000px');
+
+  const sectors = new Set(ring.nodes.map((n) => n.sectorName));
+  for (const landmark of ['FLUGPLATZ CREST', 'SCHWEDENKREUZ', 'FUCHSRÖHRE', 'CARACCIOLA KARUSSELL', 'DÖTTINGER HÖHE']) {
+    assert.ok(sectors.has(landmark), `Nordschleife should include ${landmark}`);
+  }
+
+  let minRadius = Infinity;
+  for (let i = 1; i < ring.nodes.length - 1; i++) {
+    const k = Math.abs(ring.nodes[i].kappa || 0);
+    if (k > 1e-6) minRadius = Math.min(minRadius, 1 / k);
+  }
+  assert.ok(minRadius >= 150, `Nordschleife min corner radius too tight: ${minRadius.toFixed(1)}px`);
+
+  let minEdgeClearance = Infinity;
+  for (let i = 0; i < ring.nodes.length; i += 3) {
+    for (let j = i + 34; j < ring.nodes.length; j += 3) {
+      const a = ring.nodes[i];
+      const b = ring.nodes[j];
+      const clear = Math.hypot(a.x - b.x, a.y - b.y) - a.halfWidth - b.halfWidth;
+      if (clear < minEdgeClearance) minEdgeClearance = clear;
+    }
+  }
+  assert.ok(minEdgeClearance >= 50, `Nordschleife segments overlap or pinch: ${minEdgeClearance.toFixed(1)}px`);
+});
+
+test('car tiers partition all 10 vehicles including GT3 and Hypercars and pass Firestore payload validation', () => {
+  assert.equal(CAR_TIERS.length, 4);
+  const flattened = CAR_TIERS.flatMap((t) => t.cars);
+  assert.deepEqual(flattened, VALID_CARS);
+  assert.equal(VALID_CARS.length, 10);
+
+  for (const carKey of ['GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE']) {
+    assert.ok(CAR_META[carKey], `CAR_META missing ${carKey}`);
+    const res = validateOnlinePayload({
+      ownerId: 'uid_gt3',
+      courseId: 'NURBURGRING',
+      carKey,
+      driverName: 'RINGMASTER',
+      time: 31.42,
+      driftScore: 4200,
+      weather: 'DRY',
+      isPublic: true
+    });
+    assert.equal(res.valid, true, `${carKey} online payload should validate`);
+
+    const repRes = validateRunReplayPayload({
+      ownerId: 'uid_gt3',
+      courseId: 'NURBURGRING',
+      carKey,
+      driverName: 'RINGMASTER',
+      time: 31.42,
+      weather: 'DRY',
+      frameCount: 2,
+      frames: ['0,0,0,-1.57,0,0,0,0,0,1,0,22,0,1', '0.033,0,-20,-1.57,0,0,0,0,260,2,0,23,4,1'],
+      isPublic: true
+    });
+    assert.equal(repRes.valid, true, `${carKey} replay payload should validate`);
+  }
 });
 
 
