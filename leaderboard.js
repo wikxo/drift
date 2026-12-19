@@ -206,23 +206,39 @@ export function mergePersonalBest(existingEntry, newRun) {
   };
 }
 
-export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', scope = 'ALL', currentUid = null } = {}) {
+export function getCarTierId(carKey) {
+  return CAR_META[carKey]?.tier || null;
+}
+
+export function queryLeaderboard(entries, { carFilter = 'ALL', tierFilter = 'ALL', sortBy = 'TIME', scope = 'ALL', currentUid = null } = {}) {
   const list = Array.isArray(entries) ? entries : [];
 
   // Identify fastest overall entry per car class for the #1 class badge
   const carFastestId = {};
+  const tierFastestId = {};
   for (const e of list) {
     if (!carFastestId[e.carKey] || e.time < carFastestId[e.carKey].time) {
       carFastestId[e.carKey] = e;
+    }
+    const tId = getCarTierId(e.carKey);
+    if (tId && (!tierFastestId[tId] || e.time < tierFastestId[tId].time)) {
+      tierFastestId[tId] = e;
     }
   }
 
   // Compute per-car time rank (1..N within each vehicle class on this course)
   const classRankById = {};
   const byCar = {};
+  const tierRankById = {};
+  const byTier = {};
   for (const entry of list) {
     if (!byCar[entry.carKey]) byCar[entry.carKey] = [];
     byCar[entry.carKey].push(entry);
+    const tId = getCarTierId(entry.carKey);
+    if (tId) {
+      if (!byTier[tId]) byTier[tId] = [];
+      byTier[tId].push(entry);
+    }
   }
   for (const carKey of Object.keys(byCar)) {
     const sortedCar = byCar[carKey].slice().sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
@@ -230,10 +246,19 @@ export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', 
       classRankById[e.id] = idx + 1;
     });
   }
+  for (const tId of Object.keys(byTier)) {
+    const sortedTier = byTier[tId].slice().sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
+    sortedTier.forEach((e, idx) => {
+      tierRankById[e.id] = idx + 1;
+    });
+  }
 
   let filtered = list.slice();
   if (scope === 'PLAYER') {
     filtered = currentUid ? filtered.filter((e) => e.ownerId === currentUid) : [];
+  }
+  if (tierFilter && tierFilter !== 'ALL') {
+    filtered = filtered.filter((e) => getCarTierId(e.carKey) === tierFilter);
   }
   if (carFilter && carFilter !== 'ALL') {
     filtered = filtered.filter((e) => e.carKey === carFilter);
@@ -245,13 +270,39 @@ export function queryLeaderboard(entries, { carFilter = 'ALL', sortBy = 'TIME', 
     filtered.sort((a, b) => (a.time - b.time) || (b.driftScore - a.driftScore));
   }
 
-  return filtered.map((entry, idx) => ({
-    ...entry,
-    rank: idx + 1,
-    classRank: classRankById[entry.id] || 999,
-    isMine: Boolean(currentUid && entry.ownerId === currentUid),
-    isClassRecord: Boolean(carFastestId[entry.carKey] && carFastestId[entry.carKey].id === entry.id)
-  }));
+  return filtered.map((entry, idx) => {
+    const tId = getCarTierId(entry.carKey);
+    return {
+      ...entry,
+      tierId: tId,
+      rank: idx + 1,
+      classRank: classRankById[entry.id] || 999,
+      tierRank: tierRankById[entry.id] || 999,
+      isMine: Boolean(currentUid && entry.ownerId === currentUid),
+      isClassRecord: Boolean(carFastestId[entry.carKey] && carFastestId[entry.carKey].id === entry.id),
+      isTierRecord: Boolean(tId && tierFastestId[tId] && tierFastestId[tId].id === entry.id)
+    };
+  });
+}
+
+export function groupLeaderboardByTier(entries, { tierFilter = 'ALL', sortBy = 'TIME', scope = 'ALL', currentUid = null } = {}) {
+  const targetTiers = (tierFilter && tierFilter !== 'ALL')
+    ? CAR_TIERS.filter((t) => t.id === tierFilter)
+    : CAR_TIERS;
+
+  const sections = [];
+  for (const tier of targetTiers) {
+    const rows = queryLeaderboard(entries, {
+      tierFilter: tier.id,
+      sortBy,
+      scope,
+      currentUid
+    });
+    if (rows.length > 0) {
+      sections.push({ tier, rows });
+    }
+  }
+  return sections;
 }
 
 export function isTopFiveInClass(entries, courseId, carKey, candidateTime, ownerId = null) {
@@ -262,6 +313,41 @@ export function isTopFiveInClass(entries, courseId, carKey, candidateTime, owner
     .sort((a, b) => a.time - b.time);
   if (rivals.length < 5) return true;
   return candidateTime <= rivals[4].time;
+}
+
+export function getTierSummary(entries, currentUid = null) {
+  const list = Array.isArray(entries) ? entries : [];
+
+  return CAR_TIERS.map((tier) => {
+    const tierRuns = list.filter((e) => getCarTierId(e.carKey) === tier.id);
+    let leader = null;
+    for (const e of tierRuns) {
+      if (!leader || e.time < leader.time) leader = e;
+    }
+    const myRuns = currentUid ? tierRuns.filter((e) => e.ownerId === currentUid) : [];
+    let myBestTime = null;
+    let myBestDrift = 0;
+    for (const e of myRuns) {
+      if (myBestTime === null || e.time < myBestTime) myBestTime = e.time;
+      if (e.driftScore > myBestDrift) myBestDrift = e.driftScore;
+    }
+
+    return {
+      tierId: tier.id,
+      code: tier.code,
+      name: tier.name,
+      subtitle: tier.subtitle,
+      cars: tier.cars,
+      entryCount: tierRuns.length,
+      bestTime: leader ? leader.time : null,
+      leaderName: leader ? leader.driverName : null,
+      leaderCarKey: leader ? leader.carKey : null,
+      leaderCarShort: leader ? (CAR_META[leader.carKey]?.short || leader.carKey) : null,
+      myBestTime,
+      myBestDrift,
+      isMyLeader: Boolean(leader && currentUid && leader.ownerId === currentUid)
+    };
+  });
 }
 
 export function getCarClassSummary(entries, carOrder, currentUid = null) {

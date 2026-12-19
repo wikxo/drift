@@ -28,8 +28,8 @@ import {
   sanitizeLocalPbStore,
   recordLocalPersonalBest,
   getEffectivePersonalCourseStats,
-  queryLeaderboard,
-  getCarClassSummary,
+  getTierSummary,
+  groupLeaderboardByTier,
   isTopFiveInClass,
   computeGhostDelta,
   clampStartBarricadePos,
@@ -399,7 +399,7 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   let activeModalTab = 'SETUP';
   let lbCourseKey = 'AKINA';
-  let lbCarFilter = 'ALL';
+  let lbTierFilter = 'ALL';
   let lbSortBy = 'TIME';
   let lbScope = 'ALL';
   let latestRunId = null;
@@ -1142,24 +1142,24 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Per-car class summary strip
-    const summaries = getCarClassSummary(courseEntries, CAR_ORDER, uid);
+    // Per-tier record summary cards (T1–T4)
+    const tierSummaries = getTierSummary(courseEntries, uid);
     if (dom.lbCarSummary) {
       dom.lbCarSummary.innerHTML = '';
-      for (const s of summaries) {
+      for (const s of tierSummaries) {
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = `lb-car-card car-${s.carKey}${lbCarFilter === s.carKey ? ' active' : ''}`;
-        card.setAttribute('aria-pressed', String(lbCarFilter === s.carKey));
+        card.className = `lb-car-card tier-${s.tierId}${lbTierFilter === s.tierId ? ' active' : ''}`;
+        card.setAttribute('aria-pressed', String(lbTierFilter === s.tierId));
+        card.dataset.tier = s.tierId;
 
-        const dotCls = CAR_DOT_CLASS[s.carKey] || 'dot-ae86';
         const subLine = s.leaderName
           ? (s.isMyLeader ? 'You (#1)' : `#1 ${s.leaderName}`)
           : 'No record yet';
 
         card.innerHTML = `
           <div class="lb-cc-head">
-            <span class="lb-cc-name"><span class="cat-dot ${dotCls}" aria-hidden="true"></span>${s.short}</span>
+            <span class="lb-cc-name"><span class="lb-tier-code">${s.code}</span>${s.name}</span>
             <span class="lb-cc-runs">${s.entryCount}</span>
           </div>
           <div class="lb-cc-time${s.bestTime === null ? ' empty' : ''}">${formatTime(s.bestTime)}</div>
@@ -1168,7 +1168,7 @@ function getCarGhostStorageKey(courseId, carKey) {
         card.addEventListener('click', (e) => {
           e.stopPropagation();
           try { audio.init(); } catch {}
-          lbCarFilter = (lbCarFilter === s.carKey) ? 'ALL' : s.carKey;
+          lbTierFilter = (lbTierFilter === s.tierId) ? 'ALL' : s.tierId;
           renderLeaderboardUI();
           card.blur();
         });
@@ -1176,20 +1176,24 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
-    // Car filter chips
+    // Tier filter chips (All Tiers + T1–T4)
     if (dom.lbCarFilters) {
       dom.lbCarFilters.innerHTML = '';
-      const filterOpts = [{ key: 'ALL', label: 'All Cars' }, ...CAR_ORDER.map((k) => ({ key: k, label: CAR_META[k].short }))];
+      const filterOpts = [
+        { key: 'ALL', label: 'All Tiers' },
+        ...CAR_TIERS.map((t) => ({ key: t.id, label: `${t.code} · ${t.name}` }))
+      ];
       for (const opt of filterOpts) {
         const chip = document.createElement('button');
         chip.type = 'button';
-        chip.className = `lb-chip${lbCarFilter === opt.key ? ' active' : ''}`;
+        chip.className = `lb-chip${lbTierFilter === opt.key ? ' active' : ''}`;
         chip.textContent = opt.label;
-        chip.setAttribute('aria-pressed', String(lbCarFilter === opt.key));
+        chip.dataset.tierFilter = opt.key;
+        chip.setAttribute('aria-pressed', String(lbTierFilter === opt.key));
         chip.addEventListener('click', (e) => {
           e.stopPropagation();
           try { audio.init(); } catch {}
-          lbCarFilter = opt.key;
+          lbTierFilter = opt.key;
           renderLeaderboardUI();
           chip.blur();
         });
@@ -1210,8 +1214,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.btnLbAdminReset.classList.toggle('hidden', !isCurrentUserAdmin(currentUser) || courseEntries.length === 0);
     }
 
-    const rows = queryLeaderboard(courseEntries, {
-      carFilter: lbCarFilter,
+    const tierSections = groupLeaderboardByTier(courseEntries, {
+      tierFilter: lbTierFilter,
       sortBy: lbSortBy,
       scope: lbScope,
       currentUid: uid
@@ -1221,13 +1225,18 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.lbTabBadge) dom.lbTabBadge.textContent = selectedCount;
 
     dom.lbTableBody.innerHTML = '';
-    if (rows.length === 0) {
+    if (tierSections.length === 0) {
       if (dom.lbEmptyState) {
         const isDailyLb = isDailyCourseId(lbCourseKey);
+        const activeTierObj = lbTierFilter !== 'ALL' ? CAR_TIERS.find((t) => t.id === lbTierFilter) : null;
         if (lbSyncError) {
           dom.lbEmptyState.textContent = lbSyncError;
         } else if (lbScope === 'PLAYER' && !uid) {
           dom.lbEmptyState.textContent = 'Sign in with Google to view and submit your online times.';
+        } else if (activeTierObj) {
+          dom.lbEmptyState.textContent = lbScope === 'PLAYER'
+            ? `No personal online times in ${activeTierObj.code} · ${activeTierObj.name} on this circuit yet.`
+            : `No online runs in ${activeTierObj.code} · ${activeTierObj.name} on this circuit yet.`;
         } else if (lbScope === 'PLAYER') {
           dom.lbEmptyState.textContent = isDailyLb
             ? 'No personal online times on today\'s Daily Map yet. Launch Daily Map to set one.'
@@ -1243,102 +1252,122 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
     if (dom.lbEmptyState) dom.lbEmptyState.classList.add('hidden');
 
-    for (const row of rows) {
-      const tr = document.createElement('tr');
-      const isLatest = latestRunId && row.id === latestRunId;
-      if (row.isMine) tr.classList.add('row-you');
-      if (isLatest) tr.classList.add('row-latest');
+    for (const section of tierSections) {
+      const { tier, rows } = section;
+      const groupTr = document.createElement('tr');
+      groupTr.className = `lb-tier-group-row tier-${tier.id}`;
+      const groupTd = document.createElement('td');
+      groupTd.colSpan = 7;
+      groupTd.innerHTML = `
+        <div class="lb-tier-group-bar">
+          <span class="lb-tier-group-title">
+            <span class="lb-tier-code">${tier.code}</span>
+            <span>${tier.name}</span>
+            <span class="lb-tier-group-sub">${tier.subtitle}</span>
+          </span>
+          <span class="lb-tier-group-count">${rows.length} ${rows.length === 1 ? 'run' : 'runs'}</span>
+        </div>
+      `;
+      groupTr.appendChild(groupTd);
+      dom.lbTableBody.appendChild(groupTr);
 
-      const rankCls = row.rank <= 3 ? ` rank-${row.rank}` : '';
-      const carShort = CAR_META[row.carKey]?.short || row.carKey;
-      const dotCls = CAR_DOT_CLASS[row.carKey] || 'dot-ae86';
+      for (const row of rows) {
+        const tr = document.createElement('tr');
+        const isLatest = latestRunId && row.id === latestRunId;
+        if (row.isMine) tr.classList.add('row-you');
+        if (isLatest) tr.classList.add('row-latest');
 
-      const tdRank = document.createElement('td');
-      tdRank.className = `rank-cell${rankCls}`;
-      tdRank.textContent = `${row.rank}`;
+        const rankCls = row.rank <= 3 ? ` rank-${row.rank}` : '';
+        const carShort = CAR_META[row.carKey]?.short || row.carKey;
+        const dotCls = CAR_DOT_CLASS[row.carKey] || 'dot-ae86';
 
-      const tdCar = document.createElement('td');
-      const carBadge = document.createElement('span');
-      carBadge.className = 'car-badge';
-      const dot = document.createElement('span');
-      dot.className = `cat-dot ${dotCls}`;
-      dot.setAttribute('aria-hidden', 'true');
-      carBadge.append(dot, document.createTextNode(carShort));
-      tdCar.appendChild(carBadge);
+        const tdRank = document.createElement('td');
+        tdRank.className = `rank-cell${rankCls}`;
+        tdRank.textContent = `${row.rank}`;
 
-      const tdDriver = document.createElement('td');
-      const driverWrap = document.createElement('div');
-      driverWrap.className = 'driver-cell';
+        const tdCar = document.createElement('td');
+        const carBadge = document.createElement('span');
+        carBadge.className = 'car-badge';
+        const dot = document.createElement('span');
+        dot.className = `cat-dot ${dotCls}`;
+        dot.setAttribute('aria-hidden', 'true');
+        carBadge.append(dot, document.createTextNode(carShort));
+        tdCar.appendChild(carBadge);
 
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = row.driverName;
-      driverWrap.appendChild(nameSpan);
+        const tdDriver = document.createElement('td');
+        const driverWrap = document.createElement('div');
+        driverWrap.className = 'driver-cell';
 
-      if (row.isMine) {
-        const youTag = document.createElement('span');
-        youTag.className = 'inline-marker marker-you';
-        youTag.textContent = 'You';
-        driverWrap.appendChild(youTag);
-      }
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = row.driverName;
+        driverWrap.appendChild(nameSpan);
 
-      if (row.isClassRecord) {
-        const wrTag = document.createElement('span');
-        wrTag.className = 'inline-marker marker-wr';
-        wrTag.textContent = 'Class #1';
-        driverWrap.appendChild(wrTag);
-      }
-
-      if (isLatest) {
-        const newTag = document.createElement('span');
-        newTag.className = 'inline-marker marker-new';
-        newTag.textContent = 'New';
-        driverWrap.appendChild(newTag);
-      }
-      tdDriver.appendChild(driverWrap);
-
-      const tdTime = document.createElement('td');
-      tdTime.className = 'num-col';
-      tdTime.textContent = formatTime(row.time);
-
-      const tdDrift = document.createElement('td');
-      tdDrift.className = 'num-col';
-      tdDrift.textContent = row.driftScore.toLocaleString();
-
-      const tdSurf = document.createElement('td');
-      tdSurf.className = row.weather === 'RAIN' ? 'surf-rain' : 'surf-dry';
-      tdSurf.textContent = row.weather === 'RAIN' ? 'Rain' : 'Dry';
-
-      const tdReplay = document.createElement('td');
-      tdReplay.className = 'replay-col';
-      if (row.classRank <= 5) {
-        const repBtn = document.createElement('button');
-        repBtn.type = 'button';
-        repBtn.className = 'lb-replay-btn';
-        if (lbReplayCache[row.id] === null && !replayUploadInFlight[row.id]) {
-          repBtn.textContent = 'No Replay';
-          repBtn.disabled = true;
-          repBtn.title = 'Run predates leaderboard replay archiving';
-        } else {
-          repBtn.textContent = 'Watch';
-          repBtn.setAttribute('aria-label', `Watch ${row.driverName} ${carShort} replay`);
-          repBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            try { audio.init(); } catch {}
-            openLeaderboardReplay(row, repBtn);
-            repBtn.blur();
-          });
+        if (row.isMine) {
+          const youTag = document.createElement('span');
+          youTag.className = 'inline-marker marker-you';
+          youTag.textContent = 'You';
+          driverWrap.appendChild(youTag);
         }
-        tdReplay.appendChild(repBtn);
-      } else {
-        const dash = document.createElement('span');
-        dash.className = 'lb-replay-dash';
-        dash.setAttribute('aria-hidden', 'true');
-        dash.textContent = '—';
-        tdReplay.appendChild(dash);
-      }
 
-      tr.append(tdRank, tdCar, tdDriver, tdTime, tdDrift, tdSurf, tdReplay);
-      dom.lbTableBody.appendChild(tr);
+        if (row.isTierRecord) {
+          const wrTag = document.createElement('span');
+          wrTag.className = 'inline-marker marker-wr';
+          wrTag.textContent = 'Tier #1';
+          driverWrap.appendChild(wrTag);
+        }
+
+        if (isLatest) {
+          const newTag = document.createElement('span');
+          newTag.className = 'inline-marker marker-new';
+          newTag.textContent = 'New';
+          driverWrap.appendChild(newTag);
+        }
+        tdDriver.appendChild(driverWrap);
+
+        const tdTime = document.createElement('td');
+        tdTime.className = 'num-col';
+        tdTime.textContent = formatTime(row.time);
+
+        const tdDrift = document.createElement('td');
+        tdDrift.className = 'num-col';
+        tdDrift.textContent = row.driftScore.toLocaleString();
+
+        const tdSurf = document.createElement('td');
+        tdSurf.className = row.weather === 'RAIN' ? 'surf-rain' : 'surf-dry';
+        tdSurf.textContent = row.weather === 'RAIN' ? 'Rain' : 'Dry';
+
+        const tdReplay = document.createElement('td');
+        tdReplay.className = 'replay-col';
+        if (row.classRank <= 5) {
+          const repBtn = document.createElement('button');
+          repBtn.type = 'button';
+          repBtn.className = 'lb-replay-btn';
+          if (lbReplayCache[row.id] === null && !replayUploadInFlight[row.id]) {
+            repBtn.textContent = 'No Replay';
+            repBtn.disabled = true;
+            repBtn.title = 'Run predates leaderboard replay archiving';
+          } else {
+            repBtn.textContent = 'Watch';
+            repBtn.setAttribute('aria-label', `Watch ${row.driverName} ${carShort} replay`);
+            repBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              try { audio.init(); } catch {}
+              openLeaderboardReplay(row, repBtn);
+              repBtn.blur();
+            });
+          }
+          tdReplay.appendChild(repBtn);
+        } else {
+          const dash = document.createElement('span');
+          dash.className = 'lb-replay-dash';
+          dash.setAttribute('aria-hidden', 'true');
+          dash.textContent = '—';
+          tdReplay.appendChild(dash);
+        }
+
+        tr.append(tdRank, tdCar, tdDriver, tdTime, tdDrift, tdSurf, tdReplay);
+        dom.lbTableBody.appendChild(tr);
+      }
     }
   }
 
@@ -1983,7 +2012,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
 
     lbCourseKey = activeCid;
-    lbCarFilter = 'ALL';
+    lbTierFilter = 'ALL';
     ensureCourseSubscription(lbCourseKey);
     updateHudStaticMode();
 

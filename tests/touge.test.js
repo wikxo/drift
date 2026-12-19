@@ -26,7 +26,10 @@ import {
   recordLocalPersonalBest,
   getEffectivePersonalCourseStats,
   formatAuthError,
+  getCarTierId,
   queryLeaderboard,
+  groupLeaderboardByTier,
+  getTierSummary,
   getCarClassSummary,
   getPersonalCourseStats,
   computeGhostDelta,
@@ -783,6 +786,60 @@ test('car tiers partition all 10 vehicles including GT3 and Hypercars and pass F
     assert.equal(repRes.valid, true, `${carKey} replay payload should validate`);
   }
 });
+
+test('online leaderboard categorizes records, filters, and table standings by car tiers', () => {
+  assert.equal(getCarTierId('AE86'), 'TOUGE');
+  assert.equal(getCarTierId('GT3RS'), 'GT3');
+  assert.equal(getCarTierId('JESKO'), 'HYPER');
+  assert.equal(getCarTierId('F1'), 'PROTO');
+
+  const entries = [
+    sanitizeOnlineEntry({ ownerId: 'u1', courseId: 'NURBURGRING', carKey: 'AE86', driverName: 'TAKUMI', time: 62.5, driftScore: 9200, weather: 'DRY', isPublic: true }),
+    sanitizeOnlineEntry({ ownerId: 'u2', courseId: 'NURBURGRING', carKey: 'RX7', driverName: 'KEISUKE', time: 60.1, driftScore: 14500, weather: 'DRY', isPublic: true }),
+    sanitizeOnlineEntry({ ownerId: 'u3', courseId: 'NURBURGRING', carKey: 'GT3RS', driverName: 'KLAUS', time: 48.2, driftScore: 4100, weather: 'DRY', isPublic: true }),
+    sanitizeOnlineEntry({ ownerId: 'u1', courseId: 'NURBURGRING', carKey: 'AMGGT3', driverName: 'TAKUMI', time: 49.0, driftScore: 5300, weather: 'RAIN', isPublic: true }),
+    sanitizeOnlineEntry({ ownerId: 'u4', courseId: 'NURBURGRING', carKey: 'F1', driverName: 'MAX', time: 37.4, driftScore: 2100, weather: 'DRY', isPublic: true })
+  ];
+
+  const summaries = getTierSummary(entries, 'u1');
+  assert.equal(summaries.length, 4);
+  assert.deepEqual(summaries.map((s) => s.tierId), ['TOUGE', 'GT3', 'HYPER', 'PROTO']);
+
+  const t1 = summaries.find((s) => s.tierId === 'TOUGE');
+  assert.equal(t1.entryCount, 2);
+  assert.equal(t1.bestTime, 60.1);
+  assert.equal(t1.leaderName, 'KEISUKE');
+  assert.equal(t1.leaderCarKey, 'RX7');
+  assert.equal(t1.isMyLeader, false);
+
+  const t2 = summaries.find((s) => s.tierId === 'GT3');
+  assert.equal(t2.entryCount, 2);
+  assert.equal(t2.bestTime, 48.2);
+  assert.equal(t2.myBestTime, 49.0);
+
+  const t3 = summaries.find((s) => s.tierId === 'HYPER');
+  assert.equal(t3.entryCount, 0);
+  assert.equal(t3.bestTime, null);
+
+  // Grouped view omits empty tiers when tierFilter === 'ALL' and ranks 1..N inside each tier
+  const allGroups = groupLeaderboardByTier(entries, { tierFilter: 'ALL', sortBy: 'TIME', scope: 'ALL', currentUid: 'u1' });
+  assert.deepEqual(allGroups.map((g) => g.tier.id), ['TOUGE', 'GT3', 'PROTO']);
+  assert.equal(allGroups[0].rows[0].rank, 1);
+  assert.equal(allGroups[0].rows[0].carKey, 'RX7');
+  assert.equal(allGroups[0].rows[0].isTierRecord, true);
+  assert.equal(allGroups[0].rows[1].rank, 2);
+  assert.equal(allGroups[0].rows[1].carKey, 'AE86');
+  assert.equal(allGroups[0].rows[1].isTierRecord, false);
+
+  // Filtering to GT3 returns only GT3 tier entries
+  const gt3Only = groupLeaderboardByTier(entries, { tierFilter: 'GT3', sortBy: 'DRIFT', scope: 'ALL', currentUid: 'u1' });
+  assert.equal(gt3Only.length, 1);
+  assert.equal(gt3Only[0].tier.id, 'GT3');
+  assert.deepEqual(gt3Only[0].rows.map((r) => r.carKey), ['AMGGT3', 'GT3RS']);
+  assert.equal(gt3Only[0].rows[0].isTierRecord, false);
+  assert.equal(gt3Only[0].rows[1].isTierRecord, true);
+});
+
 
 
 
