@@ -59,6 +59,7 @@ import {
 } from './firebase.js';
 import {
   DAMAGE_STORAGE_KEY,
+  FIRE_FAIL_SECONDS,
   createCarStatus,
   applyImpactDamage,
   stepCarStatusThermals,
@@ -329,6 +330,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     btnGfxHud: $('btnGfxHud'), btnMute: $('btnMute'), btnMenu: $('btnMenu'),
     carStatusCard: $('carStatusCard'), carStatusDf: $('carStatusDf'),
     carStatusTemp: $('carStatusTemp'), carStatusGrip: $('carStatusGrip'), carStatusAlert: $('carStatusAlert'),
+    fireWarningBanner: $('fireWarningBanner'), fireWarningTitle: $('fireWarningTitle'),
+    fireWarningTimer: $('fireWarningTimer'), fireWarningSub: $('fireWarningSub'), fireWarningFill: $('fireWarningFill'),
     gearVal: $('gearVal'), speedVal: $('speedVal'),
     overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
@@ -2122,6 +2125,63 @@ function getCarGhostStorageKey(courseId, carKey) {
     }, 650);
   }
 
+  function getEngineBayOffset(spec) {
+    const isRearMid = Boolean(spec.isF1 || spec.isHyper || spec.gt3Model === 'PORSCHE');
+    return spec.isBike ? 4 : (isRearMid ? -8 : 13);
+  }
+
+  function triggerFireFailure() {
+    if (runCrashed || runFinished) return;
+    runCrashed = true;
+    recordReplaySample();
+    snapshotReplayData(true);
+
+    const spec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    const nfx = Math.cos(car.angle), nfy = Math.sin(car.angle);
+    const bayDist = getEngineBayOffset(spec);
+    const hx = car.x + nfx * bayDist;
+    const hy = car.y + nfy * bayDist;
+
+    // Final burnout flare-up burst
+    spawnCarFireParticles(hx, hy, nfx, nfy, 1.35, true);
+    spawnSparks(hx, hy, nfx, nfy, gfxQuality === 'LOW' ? 14 : 28);
+    audio.playCrash(1.38);
+    cam.shake = 18;
+    failActiveDrift('VEHICLE BURNED OUT');
+
+    dom.resultBanner.className = 'result-banner crash visible';
+    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'none';
+
+    if (gameMode === MODE_UNLIM) {
+      const cleared = Math.max(0, scoreState.sectorsCleared - 1);
+      let isNewHigh = false;
+      if (scoreState.totalScore > unlimRecords.highScore) {
+        unlimRecords.highScore = scoreState.totalScore;
+        saveStorage('touge_unlim_high_score_v2', unlimRecords.highScore);
+        isNewHigh = true;
+      }
+      if (cleared > unlimRecords.maxSectors) {
+        unlimRecords.maxSectors = cleared;
+        saveStorage('touge_unlim_max_sectors_v2', unlimRecords.maxSectors);
+      }
+      dom.resHeadline.textContent = isNewHigh
+        ? 'Vehicle Burned Out — New High Score'
+        : 'Run Failed — Vehicle Destroyed by Fire';
+      dom.resDetails.textContent = `Score ${scoreState.totalScore.toLocaleString()} · Sectors ${cleared} · Engine Fire Burnout`;
+    } else {
+      dom.resHeadline.textContent = 'Run Failed — Vehicle Destroyed by Fire';
+      dom.resDetails.textContent = `${activeCourse.name} · ${spec.short} · Elapsed ${formatTime(runTime)} · Press R to Retry`;
+    }
+
+    renderCarStatusHud(true);
+
+    if (crashMenuTimer) clearTimeout(crashMenuTimer);
+    crashMenuTimer = setTimeout(() => {
+      crashMenuTimer = null;
+      if (runCrashed) openPauseMenu('Run Failed', 'FIRE BURNOUT', 'SETUP');
+    }, 780);
+  }
+
   function recordReplaySample() {
     const sample = {
       t: runTime,
@@ -2348,6 +2408,58 @@ function getCarGhostStorageKey(courseId, carKey) {
       wet: 0,
       tint: isSteam ? 'steam' : 'engine'
     });
+  }
+
+  function spawnCarFireParticles(hx, hy, nfx, nfy, intensity = 0.7, isBurst = false) {
+    const isLow = gfxQuality === 'LOW';
+    const flameCap = isLow ? 34 : 95;
+    const smokeCap = isLow ? 50 : 150;
+    const count = isBurst ? (isLow ? 8 : 16) : (isLow ? 1 : (intensity > 0.75 ? 3 : 2));
+
+    for (let i = 0; i < count; i++) {
+      if (flameParticles.length >= flameCap) flameParticles.shift();
+      const spread = isBurst ? 9 : (4.5 + intensity * 3.5);
+      const trailBack = isBurst ? (Math.random() - 0.5) * 95 : -(32 + car.speed * 0.14 + Math.random() * 42);
+      const toneRoll = Math.random();
+      const fireTone = toneRoll < 0.28 ? 'core' : (toneRoll < 0.72 ? 'mid' : 'outer');
+      flameParticles.push({
+        x: hx + (Math.random() - 0.5) * spread,
+        y: hy + (Math.random() - 0.5) * spread,
+        vx: car.vx * 0.28 + nfx * trailBack + (Math.random() - 0.5) * (isBurst ? 110 : 34),
+        vy: car.vy * 0.28 + nfy * trailBack + (Math.random() - 0.5) * (isBurst ? 110 : 34),
+        r: (fireTone === 'core' ? 3.2 : (fireTone === 'mid' ? 5.2 : 6.8)) * (0.72 + intensity * 0.42) + Math.random() * 2.2,
+        life: (isBurst ? 0.34 : 0.20) + Math.random() * 0.16,
+        maxLife: isBurst ? 0.50 : 0.36,
+        blueCore: false,
+        fireTone,
+        aboveCar: true
+      });
+    }
+
+    // Thick dark charcoal smoke rising off the fire
+    if (smokeParticles.length < smokeCap && (isBurst || Math.random() < (isLow ? 0.45 : 0.75))) {
+      const smokeCount = isBurst ? (isLow ? 4 : 8) : 1;
+      for (let i = 0; i < smokeCount; i++) {
+        smokeParticles.push({
+          x: hx + (Math.random() - 0.5) * 7,
+          y: hy + (Math.random() - 0.5) * 7,
+          vx: car.vx * 0.15 - nfx * (18 + Math.random() * 28) + (Math.random() - 0.5) * 32,
+          vy: car.vy * 0.15 - nfy * (18 + Math.random() * 28) + (Math.random() - 0.5) * 32,
+          r: 4.5 + intensity * 3.0 + Math.random() * 2.5,
+          grow: 18 + intensity * 16,
+          alpha: Math.min(0.62, 0.28 + intensity * 0.28),
+          life: 0.48 + Math.random() * 0.32,
+          maxLife: 0.80,
+          wet: 0,
+          tint: 'fireSmoke'
+        });
+      }
+    }
+
+    // Floating glowing embers
+    if (!isLow && (isBurst || Math.random() < 0.35)) {
+      spawnSparks(hx, hy, -nfx, -nfy, isBurst ? 10 : 1);
+    }
   }
 
   function stepParticles(dt) {
@@ -2852,8 +2964,15 @@ function getCarGhostStorageKey(courseId, carKey) {
               }
               cam.shake = Math.max(cam.shake, 7.5);
             }
+            if (dmgRes.ignitedFire) {
+              const bayDist = getEngineBayOffset(spec);
+              spawnCarFireParticles(car.x + nfx * bayDist, car.y + nfy * bayDist, nfx, nfy, 0.85, true);
+              audio.playBackfire();
+              cam.shake = Math.max(cam.shake, 10.5);
+              showBannerToast('CRITICAL DAMAGE', `ENGINE FIRE · ${FIRE_FAIL_SECONDS}s TO BURNOUT`, 2400);
+            }
             if (dmgRes.events.length > 0) {
-              const topEvt = dmgRes.events[0];
+              const topEvt = dmgRes.events[dmgRes.events.length - 1];
               addPopup(
                 hitCorner.wx,
                 hitCorner.wy - 22,
@@ -2891,9 +3010,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       car.latOffset = proj.latOffset;
     }
 
-    // Assetto Corsa Tire Thermals/Wear + BeamNG Radiator/Engine Cooling & Damage FX
+    // Assetto Corsa Tire Thermals/Wear + BeamNG Radiator/Engine Cooling, Fire & Burnout FX
     if (damageEnabled) {
-      stepCarStatusThermals(carStatus, {
+      const thermRes = stepCarStatusThermals(carStatus, {
         speed: car.speed,
         maxSpeed,
         slipAngle: car.slipAngle,
@@ -2903,6 +3022,31 @@ function getCarGhostStorageKey(courseId, carKey) {
         handbrake,
         wetness
       }, dt);
+
+      const bayDist = getEngineBayOffset(spec);
+      const hx = car.x + nfx * bayDist;
+      const hy = car.y + nfy * bayDist;
+
+      if (thermRes.ignitedNow) {
+        spawnCarFireParticles(hx, hy, nfx, nfy, 0.85, true);
+        audio.playBackfire();
+        cam.shake = Math.max(cam.shake, 9.5);
+        addPopup(car.x, car.y - 26, 'ENGINE FIRE!', '#ff4d6d');
+        showBannerToast('OVERHEAT IGNITION', `ENGINE FIRE · ${FIRE_FAIL_SECONDS}s TO BURNOUT`, 2400);
+      }
+
+      if (carStatus.onFire) {
+        const fireInterval = gfxQuality === 'LOW' ? 5 : 2;
+        if (tickCount % fireInterval === 0) {
+          const fireInt = 0.45 + 0.55 * Math.min(1, carStatus.fireTimer / FIRE_FAIL_SECONDS);
+          spawnCarFireParticles(hx, hy, nfx, nfy, fireInt, false);
+        }
+      }
+
+      if (thermRes.burnedOutNow) {
+        triggerFireFailure();
+        return;
+      }
 
       // Blown tire rim sparks
       if (damageFx.rimSparkWheels.length > 0 && car.speed > 75 && tickCount % (gfxQuality === 'LOW' ? 10 : 5) === 0) {
@@ -2920,11 +3064,7 @@ function getCarGhostStorageKey(courseId, carKey) {
 
       // Damaged radiator steam / damaged engine smoke from hood or engine bay
       const hoodFx = Math.max(damageFx.steamIntensity, damageFx.smokeIntensity);
-      if (hoodFx > 0.08 && tickCount % (gfxQuality === 'LOW' ? 14 : 7) === 0) {
-        const isRearMid = Boolean(spec.isF1 || spec.isHyper || spec.gt3Model === 'PORSCHE');
-        const bayDist = spec.isBike ? 4 : (isRearMid ? -8 : 13);
-        const hx = car.x + nfx * bayDist;
-        const hy = car.y + nfy * bayDist;
+      if (!carStatus.onFire && hoodFx > 0.08 && tickCount % (gfxQuality === 'LOW' ? 14 : 7) === 0) {
         spawnHoodSmoke(hx, hy, damageFx.steamIntensity >= damageFx.smokeIntensity, hoodFx);
       }
     }
@@ -3882,6 +4022,39 @@ function getCarGhostStorageKey(courseId, carKey) {
         }
       }
     }
+
+    // Active engine fire glow & flickering flame core on chassis
+    if (dmg.onFire) {
+      const bayX = getEngineBayOffset(spec);
+      const fireProg = Math.min(1, (dmg.fireTimer || 0) / FIRE_FAIL_SECONDS);
+      const flicker = 0.85 + 0.30 * Math.sin(activeTick * 0.78) + 0.15 * Math.cos(activeTick * 1.43);
+      const glowR = (14 + fireProg * 10) * flicker;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      if (gfxQuality !== 'LOW') {
+        const g = ctx.createRadialGradient(bayX, 0, 1, bayX, 0, glowR);
+        g.addColorStop(0, 'rgba(254, 240, 138, 0.88)');
+        g.addColorStop(0.35, 'rgba(249, 115, 22, 0.56)');
+        g.addColorStop(0.75, 'rgba(220, 38, 38, 0.24)');
+        g.addColorStop(1, 'rgba(220, 38, 38, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(bayX, 0, glowR, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.42)';
+        ctx.beginPath();
+        ctx.arc(bayX, 0, glowR * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Bright licking core directly on engine hood/deck
+      ctx.fillStyle = 'rgba(254, 249, 195, 0.92)';
+      ctx.beginPath();
+      ctx.ellipse(bayX - 1.5, Math.sin(activeTick * 1.1) * 1.4, (4.2 + fireProg * 2.4) * flicker, 2.8 + fireProg * 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   function drawCarSprite(
@@ -4403,6 +4576,8 @@ function getCarGhostStorageKey(courseId, carKey) {
         const t = Math.max(0, p.life / p.maxLife);
         if (p.tint === 'steam') {
           ctx.fillStyle = `rgba(232, 244, 255, ${(p.alpha * t * 1.15).toFixed(3)})`;
+        } else if (p.tint === 'fireSmoke') {
+          ctx.fillStyle = `rgba(24, 26, 32, ${(p.alpha * t * 1.25).toFixed(3)})`;
         } else if (p.tint === 'engine') {
           ctx.fillStyle = `rgba(74, 82, 96, ${(p.alpha * t * 1.25).toFixed(3)})`;
         } else {
@@ -4435,9 +4610,10 @@ function getCarGhostStorageKey(courseId, carKey) {
         drawGlowingTailRibbon(tailTrailC);
       }
 
-      // Exhaust Backfire
+      // Exhaust Backfire (under/behind car)
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       for (const p of flameParticles) {
+        if (p.aboveCar) continue;
         const t = Math.max(0, p.life / p.maxLife);
         ctx.fillStyle = p.blueCore ? `rgba(120, 220, 255, ${t * 0.9})` : `rgba(255, 130, 30, ${t * 0.9})`;
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
@@ -4445,18 +4621,36 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.restore();
     }
 
-    // Player Car (with live visual aero/fender/wheel damage)
+    // Player Car (with live visual aero/fender/wheel damage & fire glow)
     drawCarSprite(
       interpX, interpY, interpAngle, interpRoll, isBrakingNow, false,
       rotorNow, interpLean, interpWheelie, carKeyVal, atmo.headlightIntensity, rainLevel, refTick,
       (!isReplay && damageEnabled) ? carStatus : null
     );
 
+    // Engine Fire Flames rising above the car chassis
+    if (!isReplay && flameParticles.length > 0) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (const p of flameParticles) {
+        if (!p.aboveCar) continue;
+        const t = Math.max(0, p.life / p.maxLife);
+        if (p.fireTone === 'core') {
+          ctx.fillStyle = `rgba(254, 240, 138, ${(t * 0.95).toFixed(3)})`;
+        } else if (p.fireTone === 'mid') {
+          ctx.fillStyle = `rgba(251, 146, 60, ${(t * 0.90).toFixed(3)})`;
+        } else {
+          ctx.fillStyle = `rgba(239, 68, 68, ${(t * 0.85).toFixed(3)})`;
+        }
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Overhead Gantries
     for (const g of overheadGantries) drawOverheadGantry(g.node, g.isFinish, course, mode);
 
     if (!isReplay) {
-      // Sparks
+      // Sparks & Embers
       ctx.lineWidth = 2;
       for (const p of sparkParticles) {
         const t = Math.max(0, p.life / p.maxLife);
@@ -4861,6 +5055,10 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (!damageEnabled) {
       alertTxt = 'Damage Disabled';
       cardCls = 'car-status-card dmg-off';
+    } else if (st.onFire) {
+      alertTxt = st.burnedOut ? 'BURNED OUT' : `FIRE · ${st.fireRemaining.toFixed(1)}s`;
+      alertCls = 'cs-alert crit';
+      cardCls = 'car-status-card dmg-fire';
     } else if (st.alertTimer > 0 && st.lastAlert) {
       alertTxt = st.lastAlert;
       alertCls = st.alertSeverity === 'crit' ? 'cs-alert crit' : 'cs-alert warn';
@@ -4873,6 +5071,36 @@ function getCarGhostStorageKey(courseId, carKey) {
       const isCrit = fx.overallHealthPct < 60 || fx.rimSparkWheels.length > 0 || st.engineTemp > 115;
       alertCls = isCrit ? 'cs-alert crit' : 'cs-alert warn';
       cardCls = isCrit ? 'car-status-card dmg-crit' : 'car-status-card dmg-warn';
+    }
+
+    // Sync urgent bottom-center Engine Fire countdown banner
+    const showFireBanner = Boolean(damageEnabled && st.onFire && !overlayOpen && !runFinished && !replayState.active);
+    if (dom.fireWarningBanner) {
+      const nextFwCls = showFireBanner
+        ? (st.fireRemaining <= 3.5 ? 'fire-warning-banner visible urgent' : 'fire-warning-banner visible')
+        : 'fire-warning-banner';
+      if (forceText || hudCache.fwCls !== nextFwCls) {
+        hudCache.fwCls = nextFwCls;
+        dom.fireWarningBanner.className = nextFwCls;
+      }
+      if (showFireBanner) {
+        const fwTimeStr = st.burnedOut ? '0.0s' : `${st.fireRemaining.toFixed(1)}s`;
+        if (dom.fireWarningTimer && (forceText || hudCache.fwTime !== fwTimeStr)) {
+          hudCache.fwTime = fwTimeStr;
+          dom.fireWarningTimer.textContent = fwTimeStr;
+        }
+        const fwSubStr = st.burnedOut
+          ? 'Vehicle Destroyed'
+          : (gameMode === MODE_UNLIM ? 'Burnout Imminent' : 'Reach Finish Before Burnout');
+        if (dom.fireWarningSub && (forceText || hudCache.fwSub !== fwSubStr)) {
+          hudCache.fwSub = fwSubStr;
+          dom.fireWarningSub.textContent = fwSubStr;
+        }
+        if (dom.fireWarningFill) {
+          const ratio = Math.max(0, Math.min(1, st.fireRemaining / FIRE_FAIL_SECONDS));
+          dom.fireWarningFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+        }
+      }
     }
 
     if (dom.carStatusAlert && (forceText || hudCache.csAlert !== alertTxt)) {
@@ -4982,7 +5210,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       c.restore();
 
       // Engine & Radiator core
-      c.fillStyle = damageEnabled ? getPartStatusColor(Math.min(p.engine, p.radiator), false, Math.max(f.engine, f.radiator)) : '#334155';
+      c.fillStyle = damageEnabled
+        ? (st.onFire ? ((Math.floor(tickCount / 4) % 2 === 0) ? '#f97316' : '#fef08a') : getPartStatusColor(Math.min(p.engine, p.radiator), false, Math.max(f.engine, f.radiator)))
+        : '#334155';
       c.beginPath(); c.roundRect(cx - 8, 49, 16, 20, 3); c.fill();
       return;
     }
@@ -5033,9 +5263,15 @@ function getCarGhostStorageKey(courseId, carKey) {
     c.fillStyle = radCol;
     c.fillRect(cx - 10, by + 8, 20, 4);
 
-    const engCol = damageEnabled ? getPartStatusColor(p.engine, false, f.engine) : '#334155';
+    const engCol = damageEnabled
+      ? (st.onFire ? ((Math.floor(tickCount / 4) % 2 === 0) ? '#f97316' : '#ef4444') : getPartStatusColor(p.engine, false, f.engine))
+      : '#334155';
     c.fillStyle = engCol;
     c.beginPath(); c.roundRect(cx - 7, by + 15, 14, 12, 2); c.fill();
+    if (damageEnabled && st.onFire) {
+      c.fillStyle = (Math.floor(tickCount / 3) % 2 === 0) ? '#fef08a' : '#fbbf24';
+      c.beginPath(); c.roundRect(cx - 4, by + 17, 8, 8, 2); c.fill();
+    }
 
     const gbxCol = damageEnabled ? getPartStatusColor(p.gearbox, false, f.gearbox) : '#334155';
     c.fillStyle = gbxCol;

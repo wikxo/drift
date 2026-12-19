@@ -77,6 +77,20 @@
 
     <div class="start-hint" id="startLineHint">Hold W or &uarr; to launch &middot; Space handbrake &middot; R quick retry</div>
 
+    <!-- ENGINE FIRE BURNOUT COUNTDOWN -->
+    <div class="fire-warning-banner" id="fireWarningBanner" role="alert" aria-live="assertive">
+      <div class="fw-top">
+        <span class="fw-title" id="fireWarningTitle">Engine Fire</span>
+        <span class="fw-sep" aria-hidden="true">&middot;</span>
+        <span class="fw-timer" id="fireWarningTimer">10.0s</span>
+        <span class="fw-sep" aria-hidden="true">&middot;</span>
+        <span class="fw-sub" id="fireWarningSub">Reach Finish Before Burnout</span>
+      </div>
+      <div class="fw-bar-track">
+        <div class="fw-bar-fill" id="fireWarningFill"></div>
+      </div>
+    </div>
+
     <div class="hud-bottom">
       <div class="controls-bar" role="toolbar" aria-label="Quick race controls">
         <button type="button" class="hud-btn" id="btnTrackHud">Mt. Akina</button>

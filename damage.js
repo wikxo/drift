@@ -4,6 +4,7 @@
 // ============================================================================
 
 export const DAMAGE_STORAGE_KEY = 'touge_damage_sim_v1';
+export const FIRE_FAIL_SECONDS = 10.0;
 
 const WHEEL_KEYS_CAR = ['fl', 'fr', 'rl', 'rr'];
 const WHEEL_KEYS_BIKE = ['fl', 'rl'];
@@ -52,6 +53,11 @@ export function createCarStatus(isBike = false) {
     },
     engineTemp: 88.0, // Coolant temp in °C (88–96 optimal, >108 overheating)
     brakeTemp: 190.0, // Brake disc temp in °C
+    onFire: false,
+    fireTimer: 0,
+    fireRemaining: FIRE_FAIL_SECONDS,
+    burnedOut: false,
+    fireReason: '',
     totalHits: 0,
     lastHitZone: null,
     lastAlert: '',
@@ -85,6 +91,34 @@ function setAlert(status, label, severity = 'warn', duration = 3.2) {
   status.alertTimer = duration;
 }
 
+function igniteVehicle(status, reason) {
+  if (!status || status.onFire) return false;
+  status.onFire = true;
+  status.fireTimer = 0;
+  status.fireRemaining = FIRE_FAIL_SECONDS;
+  status.burnedOut = false;
+  status.fireReason = reason || 'CRITICAL DAMAGE';
+  if (status.impactFlash) {
+    status.impactFlash.engine = 1;
+    status.impactFlash.radiator = Math.max(status.impactFlash.radiator || 0, 0.85);
+  }
+  setAlert(status, 'ENGINE FIRE!', 'crit', 4.5);
+  return true;
+}
+
+function getStructuralHealthAvg(status) {
+  const p = status.parts;
+  const w = status.wheels;
+  const activeWheels = getActiveWheelKeys(status);
+  let wheelAvg = 0;
+  for (const wk of activeWheels) {
+    wheelAvg += 0.55 * w[wk].health + 0.45 * w[wk].susp;
+  }
+  wheelAvg /= activeWheels.length;
+  const aeroAvg = 0.28 * p.frontAero + 0.28 * p.rearAero + 0.22 * p.fenderL + 0.22 * p.fenderR;
+  return 0.34 * aeroAvg + 0.30 * wheelAvg + 0.18 * p.engine + 0.10 * p.radiator + 0.04 * p.gearbox + 0.04 * p.brakes;
+}
+
 /**
  * Applies localized mechanical, aerodynamic, fender, and wheel/suspension damage
  * based on the exact local-space impact corner and normal impact speed.
@@ -95,7 +129,8 @@ export function applyImpactDamage(status, impact, spec = {}) {
     severity: 'none',
     zone: null,
     events: [],
-    detachedParts: []
+    detachedParts: [],
+    ignitedFire: false
   };
   if (!status || !impact) return result;
 
@@ -253,13 +288,30 @@ export function applyImpactDamage(status, impact, spec = {}) {
     setAlert(status, 'ENGINE DAMAGED', 'crit', 3.8);
   }
 
+  // Severe cumulative or powertrain impact can ignite an engine / chassis fire
+  if (!status.onFire && !isScrapeOnly) {
+    const structHealth = getStructuralHealthAvg(status);
+    let fireReason = null;
+    if (p.engine <= 0.38) {
+      fireReason = 'ENGINE DAMAGE';
+    } else if (p.radiator <= 0.24 && p.engine <= 0.56 && vNorm > 70) {
+      fireReason = 'FUEL & COOLING RUPTURE';
+    } else if (structHealth <= 0.46) {
+      fireReason = 'CRITICAL DAMAGE';
+    }
+    if (fireReason && igniteVehicle(status, fireReason)) {
+      result.ignitedFire = true;
+      result.events.push({ type: 'FIRE', part: 'engine', label: 'ENGINE FIRE!', severity: 'crit' });
+    }
+  }
+
   if (!isScrapeOnly) {
     status.totalHits++;
     status.lastHitZone = result.zone;
   }
 
   result.damaged = true;
-  result.severity = (result.detachedParts.length > 0 || result.events.some((e) => e.severity === 'crit') || vNorm > 135)
+  result.severity = (result.ignitedFire || result.detachedParts.length > 0 || result.events.some((e) => e.severity === 'crit') || vNorm > 135)
     ? 'crit'
     : (vNorm > 72 ? 'med' : 'light');
 
@@ -278,7 +330,8 @@ export function applyImpactDamage(status, impact, spec = {}) {
  * Steps Assetto Corsa-style tire temps/wear, brake heat, and BeamNG-style radiator/engine cooling.
  */
 export function stepCarStatusThermals(status, telemetry, dt) {
-  if (!status || dt <= 0) return;
+  const out = { ignitedNow: false, burnedOutNow: false };
+  if (!status || dt <= 0) return out;
 
   const speed = Math.max(0, Number(telemetry.speed) || 0);
   const maxSpeed = Math.max(200, Number(telemetry.maxSpeed) || 800);
@@ -328,7 +381,9 @@ export function stepCarStatusThermals(status, telemetry, dt) {
   const rad = status.parts.radiator;
   const eng = status.parts.engine;
   const healthyTarget = 88 + throttle * 6 + speedNorm * 4;
-  if (rad < 0.78 || eng < 0.65) {
+  if (status.onFire) {
+    status.engineTemp = clamp(status.engineTemp + 14.0 * dt, 98, 148);
+  } else if (rad < 0.78 || eng < 0.65) {
     const heatGen = ((1 - rad) * 10.5 + (1 - eng) * 5.0) * (0.35 + throttle * 0.95);
     const airflowCool = (0.12 + speedNorm * 0.28) * rad * Math.max(0, status.engineTemp - 86);
     status.engineTemp = clamp(status.engineTemp + (heatGen - airflowCool) * dt, 78, 136);
@@ -336,12 +391,30 @@ export function stepCarStatusThermals(status, telemetry, dt) {
     status.engineTemp += (healthyTarget - status.engineTemp) * Math.min(1, 0.5 * dt);
   }
 
-  // Sustained severe overheating gradually degrades the engine
-  if (status.engineTemp > 116) {
+  // Sustained severe overheating gradually degrades the engine and can ignite a fire
+  if (!status.onFire && status.engineTemp > 116) {
     const cookRate = ((status.engineTemp - 116) / 20) * 0.022;
     status.parts.engine = clamp(status.parts.engine - cookRate * dt, 0.15, 1);
-    if (status.alertTimer <= 0) {
+    if (status.engineTemp >= 124 && status.parts.engine <= 0.58) {
+      if (igniteVehicle(status, 'CRITICAL OVERHEAT')) {
+        out.ignitedNow = true;
+      }
+    } else if (status.alertTimer <= 0) {
       setAlert(status, 'ENGINE OVERHEATING', 'crit', 2.2);
+    }
+  }
+
+  // Active engine fire: 10-second burnout countdown until total run failure
+  if (status.onFire && !status.burnedOut) {
+    status.fireTimer = Math.min(FIRE_FAIL_SECONDS, status.fireTimer + dt);
+    status.fireRemaining = Math.max(0, FIRE_FAIL_SECONDS - status.fireTimer);
+    status.parts.engine = clamp(status.parts.engine - 0.045 * dt, 0.04, 1);
+    if (status.fireTimer >= FIRE_FAIL_SECONDS) {
+      status.burnedOut = true;
+      status.fireRemaining = 0;
+      status.parts.engine = 0;
+      setAlert(status, 'VEHICLE BURNED OUT', 'crit', 5.0);
+      out.burnedOutNow = true;
     }
   }
 
@@ -352,6 +425,8 @@ export function stepCarStatusThermals(status, telemetry, dt) {
       status.impactFlash[k] = Math.max(0, status.impactFlash[k] - dt * 2.8);
     }
   }
+
+  return out;
 }
 
 /**
@@ -397,6 +472,10 @@ export function computeDamageEffects(status, spec = {}) {
       wobble: 0,
       smokeIntensity: 0,
       steamIntensity: 0,
+      onFire: false,
+      burnedOut: false,
+      fireIntensity: 0,
+      fireRemaining: FIRE_FAIL_SECONDS,
       rimSparkWheels: [],
       overallHealthPct: 100,
       aeroBalance: 'BALANCED'
@@ -496,12 +575,19 @@ export function computeDamageEffects(status, spec = {}) {
   const latGripMult = clamp(0.48 * frontWheelGrip + 0.52 * rearWheelGrip, 0.38, 1.03);
 
   // 4. Powertrain & Braking
+  const onFire = Boolean(status.onFire);
+  const burnedOut = Boolean(status.burnedOut);
+  const fireProgress = onFire ? clamp(status.fireTimer / FIRE_FAIL_SECONDS, 0, 1) : 0;
+  const fireIntensity = onFire ? (burnedOut ? 1.0 : (0.45 + 0.55 * fireProgress)) : 0;
+  const fireRemaining = onFire ? clamp(status.fireRemaining, 0, FIRE_FAIL_SECONDS) : FIRE_FAIL_SECONDS;
+
   const overheatCut = status.engineTemp > 106
     ? clamp((status.engineTemp - 106) / 28, 0, 1) * 0.28
     : 0;
+  const firePowerCut = onFire ? fireIntensity * 0.22 : 0;
   const engMult = 0.62 + 0.38 * p.engine;
   const gbxMult = 0.84 + 0.16 * p.gearbox;
-  const powerMult = clamp((engMult - overheatCut) * gbxMult, 0.44, 1.0);
+  const powerMult = burnedOut ? 0 : clamp((engMult - overheatCut - firePowerCut) * gbxMult, 0.32, 1.0);
 
   const brakeFade = status.brakeTemp > 640 ? clamp((status.brakeTemp - 640) / 240, 0, 1) * 0.14 : 0;
   const brakeMult = clamp((0.62 + 0.38 * p.brakes - brakeFade) * (0.65 + 0.35 * frontWheelGrip), 0.45, 1.0);
@@ -519,7 +605,11 @@ export function computeDamageEffects(status, spec = {}) {
     0,
     1
   );
-  const smokeIntensity = clamp(p.engine < 0.62 ? (0.62 - p.engine) / 0.55 : 0, 0, 1);
+  const smokeIntensity = clamp(
+    Math.max(p.engine < 0.62 ? (0.62 - p.engine) / 0.55 : 0, onFire ? 0.55 + 0.45 * fireIntensity : 0),
+    0,
+    1
+  );
 
   // Overall mechanical + aero health summary
   const activeWheels = getActiveWheelKeys(status);
@@ -565,6 +655,10 @@ export function computeDamageEffects(status, spec = {}) {
     wobble,
     smokeIntensity,
     steamIntensity,
+    onFire,
+    burnedOut,
+    fireIntensity,
+    fireRemaining,
     rimSparkWheels,
     overallHealthPct: Math.round(overallHealth * 100),
     aeroBalance
