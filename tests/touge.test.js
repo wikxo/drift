@@ -652,5 +652,71 @@ test('Daily course IDs pass leaderboard, ghost, replay, and local PB validation 
   assert.equal(pb2.store.DAILY_20261219.AE86.bestTime, 34.8);
 });
 
+test('leaderboard replay codec eliminates 10Hz back-and-forth jitter on both legacy and new replays', () => {
+  // Simulate a high-speed 30Hz run (1400 px/s, FIXED_DT = 1/120, REPLAY_STRIDE = 4)
+  const trueSpeed = 1400;
+  const legacyPacked = [];
+  const rawFrames = [];
+  for (let i = 0; i < 60; i++) {
+    const tick = i * 4;
+    const trueT = tick / 120;
+    const trueX = trueSpeed * trueT;
+    const trueY = 80 * Math.sin(trueT * 1.4);
+    rawFrames.push({
+      t: trueT,
+      x: trueX,
+      y: trueY,
+      angle: Math.atan2(80 * 1.4 * Math.cos(trueT * 1.4), trueSpeed),
+      roll: 0,
+      lean: 0,
+      wheelie: 0,
+      rotorGlow: 0,
+      speed: trueSpeed,
+      gear: 6,
+      braking: false,
+      isDrifting: false,
+      inGutter: false,
+      nodeIdx: 10 + i,
+      tickCount: tick,
+      keysMask: 1
+    });
+    // Legacy format had 0.01s t rounding and integer x, y rounding
+    const qT = Math.round(trueT * 100) / 100;
+    const qX = Math.round(trueX);
+    const qY = Math.round(trueY);
+    legacyPacked.push(`${qT},${qX},${qY},0,0,0,0,0,1400,6,0,${10 + i},${tick},1`);
+  }
+
+  // Legacy already-stored Firestore replay recovers exact tickCount/120 timing with < 0.5px error
+  const decodedLegacy = decodeRunReplayFrames(legacyPacked);
+  assert.ok(decodedLegacy && decodedLegacy.length === 60);
+  let maxLegacyErr = 0;
+  for (let k = 10; k < 100; k++) {
+    const tPlay = k / 60;
+    const s = sampleReplayFrame(decodedLegacy, tPlay);
+    const expectedX = trueSpeed * tPlay;
+    const expectedY = 80 * Math.sin(tPlay * 1.4);
+    const err = Math.hypot(s.x - expectedX, s.y - expectedY);
+    if (err > maxLegacyErr) maxLegacyErr = err;
+  }
+  assert.ok(maxLegacyErr < 0.55, `Legacy replay jitter too large: ${maxLegacyErr.toFixed(3)}px`);
+
+  // Newly encoded replay has sub-0.1px error across 60fps playback
+  const encodedNew = encodeRunReplayFrames(rawFrames, 2400);
+  assert.ok(encodedNew && encodedNew.frames.length === 60);
+  const decodedNew = decodeRunReplayFrames(encodedNew.frames);
+  let maxNewErr = 0;
+  for (let k = 10; k < 100; k++) {
+    const tPlay = k / 60;
+    const s = sampleReplayFrame(decodedNew, tPlay);
+    const expectedX = trueSpeed * tPlay;
+    const expectedY = 80 * Math.sin(tPlay * 1.4);
+    const err = Math.hypot(s.x - expectedX, s.y - expectedY);
+    if (err > maxNewErr) maxNewErr = err;
+  }
+  assert.ok(maxNewErr < 0.12, `New replay jitter too large: ${maxNewErr.toFixed(3)}px`);
+});
+
+
 
 

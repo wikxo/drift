@@ -1818,7 +1818,7 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function recordReplaySample() {
-    replayRec.push({
+    const sample = {
       t: runTime,
       x: car.x,
       y: car.y,
@@ -1839,7 +1839,12 @@ function getCarGhostStorageKey(courseId, carKey) {
       tickCount,
       sectorProgress: gameMode === MODE_UNLIM ? (scoreState.distanceMeters / 260) : 0,
       keysMask: packKeyMask(keys)
-    });
+    };
+    if (replayRec.length > 0 && sample.t <= replayRec[replayRec.length - 1].t + 1e-6) {
+      replayRec[replayRec.length - 1] = sample;
+    } else {
+      replayRec.push(sample);
+    }
     const maxLen = gameMode === MODE_UNLIM ? 600 : 4800;
     if (replayRec.length > maxLen) {
       replayRec.splice(0, replayRec.length - maxLen);
@@ -4416,7 +4421,7 @@ function getCarGhostStorageKey(courseId, carKey) {
   let accumulator = 0;
 
   function renderIdleFrame() {
-    if (!activeNodes || activeNodes.length < 2) return;
+    if (replayState.active || !activeNodes || activeNodes.length < 2) return;
     renderWorld(0);
     renderMinimap();
     updateHudTelemetry();

@@ -784,6 +784,34 @@ function lerpAngleRad(a, b, t) {
   return a + d * t;
 }
 
+function computeReplayTangent(fPrev, fCur, fNext, secX, secY) {
+  if (!fPrev || !fNext) return { vx: secX, vy: secY };
+  const h0 = fCur.t - fPrev.t;
+  const h1 = fNext.t - fCur.t;
+  if (h0 <= 1e-4 || h1 <= 1e-4) return { vx: secX, vy: secY };
+
+  const v0x = (fCur.x - fPrev.x) / h0;
+  const v0y = (fCur.y - fPrev.y) / h0;
+  const v1x = (fNext.x - fCur.x) / h1;
+  const v1y = (fNext.y - fCur.y) / h1;
+
+  // Avoid overshoot on abrupt stops or guardrail bounces
+  if (v0x * v1x + v0y * v1y <= 0) return { vx: secX, vy: secY };
+
+  // Time-weighted quadratic derivative (exact for non-uniform intervals & constant accel)
+  let tx = (h0 * v1x + h1 * v0x) / (h0 + h1);
+  let ty = (h0 * v1y + h1 * v0y) / (h0 + h1);
+
+  const secMag = Math.hypot(secX, secY);
+  const tMag = Math.hypot(tx, ty);
+  if (secMag > 1e-3 && tMag > secMag * 2.0) {
+    const scale = (secMag * 2.0) / tMag;
+    tx *= scale;
+    ty *= scale;
+  }
+  return { vx: tx, vy: ty };
+}
+
 export function sampleReplayFrame(frames, timeSec) {
   if (!Array.isArray(frames) || frames.length === 0) return null;
   if (frames.length === 1) {
@@ -810,10 +838,34 @@ export function sampleReplayFrame(frames, timeSec) {
 
   const x0 = f0.x, y0 = f0.y;
   const x1 = f1.x, y1 = f1.y;
-  const derivedVx = (x1 - x0) / span;
-  const derivedVy = (y1 - y0) / span;
-  const vx = Number.isFinite(f0.vx) && Number.isFinite(f1.vx) ? lerpNum(f0.vx, f1.vx, a) : derivedVx;
-  const vy = Number.isFinite(f0.vy) && Number.isFinite(f1.vy) ? lerpNum(f0.vy, f1.vy, a) : derivedVy;
+  const secX = (x1 - x0) / span;
+  const secY = (y1 - y0) / span;
+
+  // C1 Cubic Hermite spline for silky-smooth motion across 15Hz-30Hz keyframes
+  const fPrev = lo > 0 ? frames[lo - 1] : null;
+  const fNext = hi < frames.length - 1 ? frames[hi + 1] : null;
+  const m0 = computeReplayTangent(fPrev, f0, f1, secX, secY);
+  const m1 = computeReplayTangent(f0, f1, fNext, secX, secY);
+
+  const a2 = a * a;
+  const a3 = a2 * a;
+  const h00 = 2 * a3 - 3 * a2 + 1;
+  const h10 = a3 - 2 * a2 + a;
+  const h01 = -2 * a3 + 3 * a2;
+  const h11 = a3 - a2;
+
+  const sx = h00 * x0 + h10 * (m0.vx * span) + h01 * x1 + h11 * (m1.vx * span);
+  const sy = h00 * y0 + h10 * (m0.vy * span) + h01 * y1 + h11 * (m1.vy * span);
+
+  const dh00 = 6 * a2 - 6 * a;
+  const dh10 = 3 * a2 - 4 * a + 1;
+  const dh01 = -6 * a2 + 6 * a;
+  const dh11 = 3 * a2 - 2 * a;
+  const splineVx = (dh00 * x0 + dh01 * x1) / span + dh10 * m0.vx + dh11 * m1.vx;
+  const splineVy = (dh00 * y0 + dh01 * y1) / span + dh10 * m0.vy + dh11 * m1.vy;
+
+  const vx = Number.isFinite(splineVx) ? splineVx : (Number.isFinite(f0.vx) && Number.isFinite(f1.vx) ? lerpNum(f0.vx, f1.vx, a) : secX);
+  const vy = Number.isFinite(splineVy) ? splineVy : (Number.isFinite(f0.vy) && Number.isFinite(f1.vy) ? lerpNum(f0.vy, f1.vy, a) : secY);
   const speed = Number.isFinite(f0.speed) && Number.isFinite(f1.speed)
     ? lerpNum(f0.speed, f1.speed, a)
     : Math.hypot(vx, vy);
@@ -824,8 +876,8 @@ export function sampleReplayFrame(frames, timeSec) {
     duration,
     progress: (clamped - startT) / duration,
     idx: lo,
-    x: lerpNum(x0, x1, a),
-    y: lerpNum(y0, y1, a),
+    x: sx,
+    y: sy,
     vx,
     vy,
     angle: lerpAngleRad(f0.angle, f1.angle, a),
@@ -850,10 +902,12 @@ export function sampleReplayFrame(frames, timeSec) {
 // TOP 5 LEADERBOARD RUN REPLAY CODEC & VALIDATION (NATIVE LIST, ZERO JSON)
 // ==========================================================================
 function packSingleReplayFrame(f) {
-  const t = Math.round((Number(f.t) || 0) * 100) / 100;
-  const x = Math.round(Number(f.x) || 0);
-  const y = Math.round(Number(f.y) || 0);
-  const ang = Math.round((Number(f.angle) || 0) * 100) / 100;
+  // High-precision timestamps (0.1ms), sub-pixel coords (0.1px), and fine heading (0.001 rad)
+  // prevent periodic speed-sawtooth jitter during leaderboard replay playback.
+  const t = Math.round((Number(f.t) || 0) * 10000) / 10000;
+  const x = Math.round((Number(f.x) || 0) * 10) / 10;
+  const y = Math.round((Number(f.y) || 0) * 10) / 10;
+  const ang = Math.round((Number(f.angle) || 0) * 1000) / 1000;
   const roll = Math.round((Number(f.roll) || 0) * 100) / 100;
   const lean = Math.round((Number(f.lean) || 0) * 100) / 100;
   const wheelie = Math.round((Number(f.wheelie) || 0) * 100) / 100;
@@ -870,20 +924,37 @@ function packSingleReplayFrame(f) {
 export function encodeRunReplayFrames(rawFrames, maxFrames = 2400) {
   if (!Array.isArray(rawFrames) || rawFrames.length < 2) return null;
   const cap = Math.max(2, Math.min(2400, Math.floor(maxFrames)));
-  // Keep ~15-20Hz normally (step 1 or 2 from 30Hz recorder), or dynamically downsample long runs to fit cap
-  const baseStep = rawFrames.length > 1400 ? Math.ceil(rawFrames.length / Math.min(cap, 1800)) : 1;
-  const step = Math.max(1, baseStep);
+
+  // Keep full 30Hz up to cap (80s at 30Hz); uniformly downsample longer runs across full span
+  const step = rawFrames.length > cap
+    ? Math.max(2, Math.ceil((rawFrames.length - 1) / (cap - 1)))
+    : 1;
 
   const packed = [];
+  let prevT = -Infinity;
   for (let i = 0; i < rawFrames.length; i += step) {
-    const s = packSingleReplayFrame(rawFrames[i]);
-    if (s.length <= 120) packed.push(s);
+    const f = rawFrames[i];
+    const ft = Number(f && f.t);
+    if (Number.isFinite(ft) && ft <= prevT + 1e-6) continue;
+    const s = packSingleReplayFrame(f);
+    if (s.length <= 120) {
+      packed.push(s);
+      if (Number.isFinite(ft)) prevT = ft;
+    }
     if (packed.length >= cap - 1) break;
   }
-  const lastStr = packSingleReplayFrame(rawFrames[rawFrames.length - 1]);
-  if (packed.length === 0 || packed[packed.length - 1] !== lastStr) {
-    if (packed.length >= cap) packed[cap - 1] = lastStr;
-    else packed.push(lastStr);
+
+  const lastFrame = rawFrames[rawFrames.length - 1];
+  const lastStr = packSingleReplayFrame(lastFrame);
+  if (lastStr.length <= 120 && (packed.length === 0 || packed[packed.length - 1] !== lastStr)) {
+    const lastT = Number(lastFrame && lastFrame.t);
+    if (packed.length > 0 && Number.isFinite(lastT) && lastT <= prevT + 1e-6) {
+      packed[packed.length - 1] = lastStr;
+    } else if (packed.length >= cap) {
+      packed[cap - 1] = lastStr;
+    } else {
+      packed.push(lastStr);
+    }
   }
 
   if (packed.length < 2) return null;
@@ -893,11 +964,13 @@ export function encodeRunReplayFrames(rawFrames, maxFrames = 2400) {
 export function decodeRunReplayFrames(packedList) {
   if (!Array.isArray(packedList) || packedList.length < 2 || packedList.length > 2400) return null;
   const out = [];
+  let allIntegerCoords = true;
+
   for (const item of packedList) {
     if (typeof item !== 'string' || item.length < 5 || item.length > 120) continue;
     const parts = item.split(',');
     if (parts.length < 14) continue;
-    const t = Number(parts[0]);
+    const rawT = Number(parts[0]);
     const x = Number(parts[1]);
     const y = Number(parts[2]);
     const angle = Number(parts[3]);
@@ -911,8 +984,19 @@ export function decodeRunReplayFrames(packedList) {
     const nodeIdx = Number(parts[11]);
     const tickCount = Number(parts[12]);
     const keysMask = Number(parts[13]);
-    if (!Number.isFinite(t) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) continue;
-    out.push({
+    if (!Number.isFinite(rawT) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) continue;
+
+    if (!Number.isInteger(x) || !Number.isInteger(y)) {
+      allIntegerCoords = false;
+    }
+
+    const cleanTick = Number.isFinite(tickCount) ? Math.max(0, Math.round(tickCount)) : 0;
+    // Recover exact 120Hz physics clock timestamp (tickCount / 120) when consistent with stored t.
+    // This eliminates the 10Hz speed-sawtooth jitter on legacy replays stored with 0.01s t rounding.
+    const tickTime = cleanTick / 120;
+    const t = Math.abs(tickTime - rawT) <= 0.012 ? tickTime : rawT;
+
+    const frame = {
       t,
       x,
       y,
@@ -930,12 +1014,72 @@ export function decodeRunReplayFrames(packedList) {
       isDrifting: Boolean(flags & 2),
       inGutter: Boolean(flags & 4),
       nodeIdx: Number.isFinite(nodeIdx) ? Math.max(0, Math.round(nodeIdx)) : 0,
-      tickCount: Number.isFinite(tickCount) ? Math.max(0, Math.round(tickCount)) : 0,
+      tickCount: cleanTick,
       sectorProgress: 0,
       keysMask: Number.isFinite(keysMask) ? (Math.round(keysMask) & 31) : 0
-    });
+    };
+
+    // Enforce strictly increasing timestamps (deduplicate same-tick finish/start samples)
+    if (out.length > 0 && frame.t <= out[out.length - 1].t + 1e-6) {
+      out[out.length - 1] = frame;
+    } else {
+      out.push(frame);
+    }
   }
-  return out.length >= 2 ? out : null;
+
+  if (out.length < 2) return null;
+
+  // For legacy Firestore replays with integer-rounded (x, y), apply curvature-preserving
+  // 5-point Savitzky-Golay sub-pixel de-quantization on uniform spans (exact on lines/curves).
+  if (allIntegerCoords && out.length >= 5) {
+    const srcX = out.map((f) => f.x);
+    const srcY = out.map((f) => f.y);
+    for (let i = 2; i < out.length - 2; i++) {
+      const dt1 = out[i - 1].t - out[i - 2].t;
+      const dt2 = out[i].t - out[i - 1].t;
+      const dt3 = out[i + 1].t - out[i].t;
+      const dt4 = out[i + 2].t - out[i + 1].t;
+      const dtMax = Math.max(dt1, dt2, dt3, dt4);
+      const dtMin = Math.min(dt1, dt2, dt3, dt4);
+      if (dtMin > 1e-4 && (dtMax - dtMin) <= 0.004) {
+        const sx = (-3 * srcX[i - 2] + 12 * srcX[i - 1] + 17 * srcX[i] + 12 * srcX[i + 1] - 3 * srcX[i + 2]) / 35;
+        const sy = (-3 * srcY[i - 2] + 12 * srcY[i - 1] + 17 * srcY[i] + 12 * srcY[i + 1] - 3 * srcY[i + 2]) / 35;
+        // Clamp shift to <= 0.5px (maximum integer quantization error) so true motion is never blurred
+        const dx = sx - srcX[i];
+        const dy = sy - srcY[i];
+        const d = Math.hypot(dx, dy);
+        if (d <= 0.55) {
+          out[i].x = sx;
+          out[i].y = sy;
+        }
+      }
+    }
+  }
+
+  // Reconstruct true trajectory velocity (vx, vy) from decoded path so Chase camera & tangents
+  // align with real travel direction rather than car heading during high-angle drifts.
+  for (let i = 0; i < out.length; i++) {
+    if (i === 0) {
+      const dt = Math.max(1e-4, out[1].t - out[0].t);
+      out[i].vx = (out[1].x - out[0].x) / dt;
+      out[i].vy = (out[1].y - out[0].y) / dt;
+    } else if (i === out.length - 1) {
+      const dt = Math.max(1e-4, out[i].t - out[i - 1].t);
+      out[i].vx = (out[i].x - out[i - 1].x) / dt;
+      out[i].vy = (out[i].y - out[i - 1].y) / dt;
+    } else {
+      const h0 = Math.max(1e-4, out[i].t - out[i - 1].t);
+      const h1 = Math.max(1e-4, out[i + 1].t - out[i].t);
+      const v0x = (out[i].x - out[i - 1].x) / h0;
+      const v0y = (out[i].y - out[i - 1].y) / h0;
+      const v1x = (out[i + 1].x - out[i].x) / h1;
+      const v1y = (out[i + 1].y - out[i].y) / h1;
+      out[i].vx = (h0 * v1x + h1 * v0x) / (h0 + h1);
+      out[i].vy = (h0 * v1y + h1 * v0y) / (h0 + h1);
+    }
+  }
+
+  return out;
 }
 
 export function validateRunReplayPayload(payload) {
