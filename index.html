@@ -159,6 +159,7 @@
         </div>
         <div class="modal-tabs" role="tablist" aria-label="Menu views">
           <button type="button" class="modal-tab active" id="tabSetup" role="tab" aria-selected="true" aria-controls="panelSetup">Race Setup</button>
+          <button type="button" class="modal-tab" id="tabCustom" role="tab" aria-selected="false" aria-controls="panelCustom">Tune &amp; Mods</button>
           <button type="button" class="modal-tab" id="tabLeaderboard" role="tab" aria-selected="false" aria-controls="panelLeaderboard">
             Online Board <span class="tab-badge" id="lbTabBadge">0</span>
           </button>
@@ -299,7 +300,10 @@
         <div class="setup-block">
           <div class="setup-label">
             <span>Garage &middot; Tier &amp; Machine</span>
-            <span class="label-hint">Keys 1&ndash;9, 0 &middot; Tier Rail</span>
+            <span class="garage-label-right">
+              <span class="label-hint">Keys 1&ndash;9, 0</span>
+              <button type="button" class="garage-tune-btn" id="btnOpenCustomFromGarage">Tune &amp; Mods</button>
+            </span>
           </div>
           <div class="garage-selector" id="garageSelector">
             <div class="garage-tier-rail" id="garageTierRail" role="tablist" aria-label="Vehicle performance tiers"></div>
@@ -316,6 +320,7 @@
                     <div class="garage-car-speed" id="garageCarSpeed">184 <span>KM/H</span></div>
                   </div>
                   <div class="garage-car-meta" id="carSpecSummary">FR &middot; 5-Speed &middot; Balanced Drift</div>
+                  <div class="garage-mod-line hidden" id="garageModSummary"></div>
                   <div class="garage-stats">
                     <div class="gstat-row">
                       <span class="gstat-lbl">Top Speed</span>
@@ -418,7 +423,149 @@
         </div>
       </div>
 
-      <!-- TAB 2: ONLINE TIME-ATTACK PER-CAR LEADERBOARD -->
+      <!-- TAB 2: CAR CUSTOMIZING & TUNING WORKSHOP -->
+      <div id="panelCustom" class="custom-panel hidden" role="tabpanel" aria-labelledby="tabCustom">
+        <div class="custom-stage">
+          <div class="custom-preview-col">
+            <canvas id="customPreviewCanvas" width="380" height="156" aria-label="Live customized vehicle preview"></canvas>
+            <div class="custom-preview-foot">
+              <span class="custom-build-summary" id="customBuildSummary">Factory Stock Spec</span>
+              <button type="button" class="custom-reset-btn" id="btnResetCustom">Reset Stock</button>
+            </div>
+          </div>
+
+          <div class="custom-dyno-col">
+            <div class="custom-car-bar">
+              <div class="custom-car-nav">
+                <button type="button" class="custom-nav-btn" id="btnCustomPrevCar" aria-label="Previous car">&lsaquo;</button>
+                <div class="custom-car-id">
+                  <span class="custom-car-tier" id="customCarTier">TOUGE STREET</span>
+                  <strong class="custom-car-title" id="customCarTitle">AE86 Trueno</strong>
+                </div>
+                <button type="button" class="custom-nav-btn" id="btnCustomNextCar" aria-label="Next car">&rsaquo;</button>
+              </div>
+              <div class="custom-speed-readout">
+                <strong id="customCarSpeed">184</strong>
+                <span>KM/H</span>
+                <span class="custom-delta" id="customSpeedDelta"></span>
+              </div>
+            </div>
+
+            <div class="custom-stats">
+              <div class="cstat-row">
+                <span class="cstat-lbl">Top Speed</span>
+                <div class="gstat-track"><div class="gstat-fill" id="cStatBarSpeed"></div></div>
+                <span class="cstat-num" id="cStatNumSpeed">54</span>
+                <span class="custom-delta" id="cStatDeltaSpeed"></span>
+              </div>
+              <div class="cstat-row">
+                <span class="cstat-lbl">Accel</span>
+                <div class="gstat-track"><div class="gstat-fill" id="cStatBarAccel"></div></div>
+                <span class="cstat-num" id="cStatNumAccel">56</span>
+                <span class="custom-delta" id="cStatDeltaAccel"></span>
+              </div>
+              <div class="cstat-row">
+                <span class="cstat-lbl">Grip</span>
+                <div class="gstat-track"><div class="gstat-fill" id="cStatBarGrip"></div></div>
+                <span class="cstat-num" id="cStatNumGrip">66</span>
+                <span class="custom-delta" id="cStatDeltaGrip"></span>
+              </div>
+              <div class="cstat-row">
+                <span class="cstat-lbl">Drift</span>
+                <div class="gstat-track"><div class="gstat-fill" id="cStatBarDrift"></div></div>
+                <span class="cstat-num" id="cStatNumDrift">82</span>
+                <span class="custom-delta" id="cStatDeltaDrift"></span>
+              </div>
+              <div class="cstat-row">
+                <span class="cstat-lbl">Downforce</span>
+                <div class="gstat-track"><div class="gstat-fill df-fill" id="cStatBarDf"></div></div>
+                <span class="cstat-num" id="cStatNumDf">0</span>
+                <span class="custom-delta" id="cStatDeltaDf"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="custom-columns">
+          <div class="custom-col">
+            <div class="custom-col-head">Performance Tuning</div>
+
+            <div class="custom-group">
+              <div class="custom-group-head">
+                <span>Suspension</span>
+                <span class="custom-group-val" id="customSuspensionVal">Stock</span>
+              </div>
+              <div class="custom-opt-row cols-4" id="customSuspensionOpts"></div>
+            </div>
+
+            <div class="custom-group">
+              <div class="custom-group-head">
+                <span>Tire Compound</span>
+                <span class="custom-group-val" id="customTireVal">Street</span>
+              </div>
+              <div class="custom-opt-row cols-5" id="customTireOpts"></div>
+            </div>
+
+            <div class="custom-group">
+              <div class="custom-group-head">
+                <span>Transmission</span>
+                <span class="custom-group-val" id="customTransVal">Stock</span>
+              </div>
+              <div class="custom-opt-row cols-4" id="customTransOpts"></div>
+            </div>
+
+            <div class="custom-part-note" id="customPartNote">Balanced OEM spring rates, street tires, and factory gear ratios.</div>
+          </div>
+
+          <div class="custom-col custom-col-visual">
+            <div class="custom-col-head">Body &amp; Visual Mods</div>
+
+            <div class="custom-group" id="customBodykitGroup">
+              <div class="custom-group-head">
+                <span>Body Kit</span>
+                <span class="custom-group-val" id="customBodykitVal">Stock Body</span>
+              </div>
+              <div class="custom-opt-row cols-4" id="customBodykitOpts"></div>
+            </div>
+
+            <div class="custom-group">
+              <div class="custom-group-head">
+                <span>Rear Wing</span>
+                <span class="custom-group-val" id="customWingVal">Stock</span>
+              </div>
+              <div class="custom-opt-row cols-4" id="customWingOpts"></div>
+            </div>
+
+            <div class="custom-group" id="customHoodGroup">
+              <div class="custom-group-head">
+                <span>Hood</span>
+                <span class="custom-group-val" id="customHoodVal">Stock</span>
+              </div>
+              <div class="custom-opt-row cols-3" id="customHoodOpts"></div>
+            </div>
+
+            <div class="custom-swatch-grid">
+              <div class="custom-group">
+                <div class="custom-group-head">
+                  <span>Paint</span>
+                  <span class="custom-group-val" id="customPaintLabel">Factory</span>
+                </div>
+                <div class="custom-swatch-row" id="customPaintSwatches"></div>
+              </div>
+
+              <div class="custom-group">
+                <div class="custom-group-head">
+                  <span>Underglow</span>
+                  <span class="custom-group-val" id="customUnderglowLabel">Off</span>
+                </div>
+                <div class="custom-swatch-row" id="customUnderglowSwatches"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: ONLINE TIME-ATTACK PER-CAR LEADERBOARD -->
       <div id="panelLeaderboard" class="lb-panel hidden" role="tabpanel" aria-labelledby="tabLeaderboard">
         <div class="lb-auth-wrap">
           <div class="lb-auth-bar">

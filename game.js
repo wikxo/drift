@@ -76,6 +76,23 @@ import {
   stepBattleTimers,
   evaluateBattleOutcome
 } from './rival.js';
+import {
+  TUNING_STORAGE_KEY,
+  SUSPENSION_OPTIONS,
+  TIRE_OPTIONS,
+  TRANSMISSION_OPTIONS,
+  BODYKIT_OPTIONS,
+  WING_OPTIONS,
+  HOOD_OPTIONS,
+  PAINT_OPTIONS,
+  UNDERGLOW_OPTIONS,
+  createDefaultCarBuild,
+  sanitizeCarBuild,
+  sanitizeCustomStore,
+  hasCustomMods,
+  getBuildSummary,
+  applyTuningToSpec
+} from './tuning.js';
 
 const FIXED_DT = 1 / 120;
 const GHOST_STRIDE = 2; // 60Hz ghost frames
@@ -266,6 +283,8 @@ function getCarGhostStorageKey(courseId, carKey) {
   const carStatusCtx = carStatusCanvas ? carStatusCanvas.getContext('2d') : null;
   const garagePreviewCanvas = document.getElementById('garagePreviewCanvas');
   const garagePreviewCtx = garagePreviewCanvas ? garagePreviewCanvas.getContext('2d') : null;
+  const customPreviewCanvas = document.getElementById('customPreviewCanvas');
+  const customPreviewCtx = customPreviewCanvas ? customPreviewCanvas.getContext('2d') : null;
   const audio = new TougeAudio();
 
   const storedGfx = loadStorage(GFX_QUALITY_STORAGE_KEY, null);
@@ -351,8 +370,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
     btnWatchReplay: $('btnWatchReplay'),
     btnResultSignIn: $('btnResultSignIn'), btnResultBoard: $('btnResultBoard'), resAuthError: $('resAuthError'),
-    tabSetup: $('tabSetup'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
-    panelSetup: $('panelSetup'), panelLeaderboard: $('panelLeaderboard'),
+    tabSetup: $('tabSetup'), tabCustom: $('tabCustom'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
+    panelSetup: $('panelSetup'), panelCustom: $('panelCustom'), panelLeaderboard: $('panelLeaderboard'),
     cardTimeAttack: $('cardTimeAttack'), taCardTag: $('taCardTag'),
     cardBattle: $('cardBattle'), battleCardTag: $('battleCardTag'),
     ovBattleWins: $('ovBattleWins'), ovBattleBest: $('ovBattleBest'),
@@ -370,6 +389,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     btnTrackAKINA: $('btnTrackAKINA'), btnTrackIROHAZAKA: $('btnTrackIROHAZAKA'),
     btnTrackUSUI: $('btnTrackUSUI'), btnTrackNURBURGRING: $('btnTrackNURBURGRING'),
     btnTrackSPA: $('btnTrackSPA'), btnTrackSUZUKA: $('btnTrackSUZUKA'),
+    btnOpenCustomFromGarage: $('btnOpenCustomFromGarage'),
     garageTierRail: $('garageTierRail'), garageCarStrip: $('garageCarStrip'),
     garagePreviewCaption: $('garagePreviewCaption'),
     garageCarTitle: $('garageCarTitle'), garageCarSpeed: $('garageCarSpeed'),
@@ -377,7 +397,26 @@ function getCarGhostStorageKey(courseId, carKey) {
     statBarGrip: $('statBarGrip'), statBarDrift: $('statBarDrift'),
     statNumSpeed: $('statNumSpeed'), statNumAccel: $('statNumAccel'),
     statNumGrip: $('statNumGrip'), statNumDrift: $('statNumDrift'),
-    carSpecSummary: $('carSpecSummary'),
+    carSpecSummary: $('carSpecSummary'), garageModSummary: $('garageModSummary'),
+    customBuildSummary: $('customBuildSummary'), btnResetCustom: $('btnResetCustom'),
+    btnCustomPrevCar: $('btnCustomPrevCar'), btnCustomNextCar: $('btnCustomNextCar'),
+    customCarTier: $('customCarTier'), customCarTitle: $('customCarTitle'),
+    customCarSpeed: $('customCarSpeed'), customSpeedDelta: $('customSpeedDelta'),
+    cStatBarSpeed: $('cStatBarSpeed'), cStatBarAccel: $('cStatBarAccel'),
+    cStatBarGrip: $('cStatBarGrip'), cStatBarDrift: $('cStatBarDrift'), cStatBarDf: $('cStatBarDf'),
+    cStatNumSpeed: $('cStatNumSpeed'), cStatNumAccel: $('cStatNumAccel'),
+    cStatNumGrip: $('cStatNumGrip'), cStatNumDrift: $('cStatNumDrift'), cStatNumDf: $('cStatNumDf'),
+    cStatDeltaSpeed: $('cStatDeltaSpeed'), cStatDeltaAccel: $('cStatDeltaAccel'),
+    cStatDeltaGrip: $('cStatDeltaGrip'), cStatDeltaDrift: $('cStatDeltaDrift'), cStatDeltaDf: $('cStatDeltaDf'),
+    customSuspensionVal: $('customSuspensionVal'), customSuspensionOpts: $('customSuspensionOpts'),
+    customTireVal: $('customTireVal'), customTireOpts: $('customTireOpts'),
+    customTransVal: $('customTransVal'), customTransOpts: $('customTransOpts'),
+    customPartNote: $('customPartNote'),
+    customBodykitGroup: $('customBodykitGroup'), customBodykitVal: $('customBodykitVal'), customBodykitOpts: $('customBodykitOpts'),
+    customWingVal: $('customWingVal'), customWingOpts: $('customWingOpts'),
+    customHoodGroup: $('customHoodGroup'), customHoodVal: $('customHoodVal'), customHoodOpts: $('customHoodOpts'),
+    customPaintLabel: $('customPaintLabel'), customPaintSwatches: $('customPaintSwatches'),
+    customUnderglowLabel: $('customUnderglowLabel'), customUnderglowSwatches: $('customUnderglowSwatches'),
     surfaceGroup: $('surfaceGroup'), surfaceLabelHint: $('surfaceLabelHint'),
     btnWeatherDry: $('btnWeatherDry'), btnWeatherRain: $('btnWeatherRain'),
     btnPaceOn: $('btnPaceOn'), btnPaceOff: $('btnPaceOff'),
@@ -423,8 +462,21 @@ function getCarGhostStorageKey(courseId, carKey) {
   let weatherState = { rainLevel: 0, surfaceWetness: 0, gripFactor: 1.0 };
   let paceNotesEnabled = true;
   let damageEnabled = loadStorage(DAMAGE_STORAGE_KEY, true) !== false;
+  let customBuilds = sanitizeCustomStore(loadStorage(TUNING_STORAGE_KEY, {}));
+  let customLastNote = '';
+
+  function getCarBuild(carKey = selectedCarKey) {
+    return sanitizeCarBuild(customBuilds[carKey]);
+  }
+
+  function getActiveCarSpec(carKey = selectedCarKey, useCustom = true) {
+    const base = CAR_PRESETS[carKey] || CAR_PRESETS.AE86;
+    if (!useCustom) return base;
+    return applyTuningToSpec(base, getCarBuild(carKey));
+  }
+
   let carStatus = createCarStatus(false);
-  let lastDamageFx = computeDamageEffects(carStatus, CAR_PRESETS.AE86);
+  let lastDamageFx = computeDamageEffects(carStatus, getActiveCarSpec('AE86', true));
   let overlayOpen = true;
   let hasLaunchedOnce = false;
   let runFinished = false;
@@ -931,35 +983,49 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   function setModalTab(tabName) {
-    activeModalTab = tabName === 'LEADERBOARD' ? 'LEADERBOARD' : 'SETUP';
+    activeModalTab = tabName === 'LEADERBOARD' ? 'LEADERBOARD' : (tabName === 'CUSTOM' ? 'CUSTOM' : 'SETUP');
+    const isSetup = activeModalTab === 'SETUP';
+    const isCustom = activeModalTab === 'CUSTOM';
     const isBoard = activeModalTab === 'LEADERBOARD';
     if (dom.tabSetup) {
-      dom.tabSetup.classList.toggle('active', !isBoard);
-      dom.tabSetup.setAttribute('aria-selected', String(!isBoard));
+      dom.tabSetup.classList.toggle('active', isSetup);
+      dom.tabSetup.setAttribute('aria-selected', String(isSetup));
+    }
+    if (dom.tabCustom) {
+      dom.tabCustom.classList.toggle('active', isCustom);
+      dom.tabCustom.setAttribute('aria-selected', String(isCustom));
     }
     if (dom.tabLeaderboard) {
       dom.tabLeaderboard.classList.toggle('active', isBoard);
       dom.tabLeaderboard.setAttribute('aria-selected', String(isBoard));
     }
-    if (dom.panelSetup) dom.panelSetup.classList.toggle('hidden', isBoard);
+    if (dom.panelSetup) dom.panelSetup.classList.toggle('hidden', !isSetup);
+    if (dom.panelCustom) dom.panelCustom.classList.toggle('hidden', !isCustom);
     if (dom.panelLeaderboard) dom.panelLeaderboard.classList.toggle('hidden', !isBoard);
-    if (dom.ovDesc) dom.ovDesc.classList.toggle('hidden', isBoard);
+    if (dom.ovDesc) dom.ovDesc.classList.toggle('hidden', !isSetup);
 
     if (!runFinished && !runCrashed) {
       const canResume = hasLaunchedOnce && runStarted;
       if (dom.ovKicker) {
-        dom.ovKicker.textContent = isBoard ? 'Online Standings' : (canResume ? 'Paused' : 'Mountain Pass & Grand Prix');
+        dom.ovKicker.textContent = isBoard
+          ? 'Online Standings'
+          : (isCustom ? 'Workshop · Tuning & Aero Mods' : (canResume ? 'Paused' : 'Mountain Pass & Grand Prix'));
       }
       if (dom.ovTitle) {
-        dom.ovTitle.textContent = isBoard ? 'LEADERBOARD' : 'MIDNIGHT TOUGE';
+        dom.ovTitle.textContent = isBoard ? 'LEADERBOARD' : (isCustom ? 'TUNE & MODS' : 'MIDNIGHT TOUGE');
       }
     }
 
     if (isBoard) {
       ensureCourseSubscription(lbCourseKey);
       renderLeaderboardUI();
+    } else if (isCustom) {
+      renderCustomShopUI();
+      resetClearArm();
+      resetAdminArm();
     } else {
       ensureCourseSubscription(getActiveCourseId());
+      renderGarageSelector();
       resetClearArm();
       resetAdminArm();
     }
@@ -991,17 +1057,16 @@ function getCarGhostStorageKey(courseId, carKey) {
       garagePreviewCanvas.height = cssH * dpr;
     }
 
+    const spec = getActiveCarSpec(carKey, true);
     g.save();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Calm dark motorsport garage bay backdrop
     const bgGrad = g.createLinearGradient(0, 0, cssW, cssH);
     bgGrad.addColorStop(0, '#0c121e');
     bgGrad.addColorStop(1, '#121b2b');
     g.fillStyle = bgGrad;
     g.fillRect(0, 0, cssW, cssH);
 
-    // Subtle technical bay grid lines
     g.strokeStyle = 'rgba(148, 163, 184, 0.07)';
     g.lineWidth = 1;
     for (let x = 20; x < cssW; x += 24) {
@@ -1011,7 +1076,6 @@ function getCarGhostStorageKey(courseId, carKey) {
       g.beginPath(); g.moveTo(0, y); g.lineTo(cssW, y); g.stroke();
     }
 
-    // Soft overhead bay spotlight centered under vehicle
     const spot = g.createRadialGradient(cssW * 0.48, cssH * 0.52, 8, cssW * 0.48, cssH * 0.52, 84);
     spot.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
     spot.addColorStop(0.6, 'rgba(56, 189, 248, 0.05)');
@@ -1019,7 +1083,6 @@ function getCarGhostStorageKey(courseId, carKey) {
     g.fillStyle = spot;
     g.fillRect(0, 0, cssW, cssH);
 
-    // Subtle bay centerline marks
     g.strokeStyle = 'rgba(245, 158, 11, 0.22)';
     g.lineWidth = 1;
     g.beginPath();
@@ -1027,15 +1090,13 @@ function getCarGhostStorageKey(courseId, carKey) {
     g.moveTo(cssW - 42, 12); g.lineTo(cssW - 14, 12);
     g.stroke();
 
-    // Render live top-down vehicle art scaled up cleanly
     try {
       ctx = g;
       g.save();
       g.translate(cssW * 0.48, cssH * 0.52);
-      const spec = CAR_PRESETS[carKey] || CAR_PRESETS.AE86;
-      const previewScale = spec.isBike ? 2.15 : (spec.isF1 ? 2.05 : 2.22);
+      const previewScale = spec.isBike ? 2.15 : (spec.isF1 ? 2.0 : 2.12);
       g.scale(previewScale, previewScale);
-      drawCarSprite(0, 0, -0.22, 0, false, null, 0, spec.isBike ? 0.14 : 0, 0, carKey, 0.55, 0, 0);
+      drawCarSprite(0, 0, -0.22, 0, false, null, 0, spec.isBike ? 0.14 : 0, 0, carKey, 0.55, 0, 0, null, spec);
       g.restore();
     } finally {
       ctx = mainCtx;
@@ -1044,8 +1105,272 @@ function getCarGhostStorageKey(courseId, carKey) {
     g.restore();
   }
 
+  function renderCustomPreview(carKey) {
+    if (!customPreviewCanvas || !customPreviewCtx) return;
+    const g = customPreviewCtx;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = 380;
+    const cssH = 156;
+    if (customPreviewCanvas.width !== cssW * dpr || customPreviewCanvas.height !== cssH * dpr) {
+      customPreviewCanvas.width = cssW * dpr;
+      customPreviewCanvas.height = cssH * dpr;
+    }
+
+    const spec = getActiveCarSpec(carKey, true);
+    g.save();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Dark workshop turntable bay
+    const bgGrad = g.createLinearGradient(0, 0, cssW, cssH);
+    bgGrad.addColorStop(0, '#090e18');
+    bgGrad.addColorStop(1, '#121b2c');
+    g.fillStyle = bgGrad;
+    g.fillRect(0, 0, cssW, cssH);
+
+    // Crisp workshop bay alignment grid
+    g.strokeStyle = 'rgba(148, 163, 184, 0.065)';
+    g.lineWidth = 1;
+    for (let x = 22; x < cssW; x += 26) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, cssH); g.stroke();
+    }
+    for (let y = 18; y < cssH; y += 26) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(cssW, y); g.stroke();
+    }
+
+    // Turntable ring & floor light bounce
+    g.strokeStyle = 'rgba(245, 158, 11, 0.18)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.ellipse(cssW * 0.48, cssH * 0.53, 134, 58, 0, 0, Math.PI * 2);
+    g.stroke();
+
+    const spot = g.createRadialGradient(cssW * 0.48, cssH * 0.53, 10, cssW * 0.48, cssH * 0.53, 138);
+    if (spec.underglowRgb) {
+      const [ur, ug, ub] = spec.underglowRgb;
+      spot.addColorStop(0, `rgba(${ur}, ${ug}, ${ub}, 0.24)`);
+      spot.addColorStop(0.55, `rgba(${ur}, ${ug}, ${ub}, 0.08)`);
+    } else {
+      spot.addColorStop(0, 'rgba(245, 158, 11, 0.14)');
+      spot.addColorStop(0.55, 'rgba(56, 189, 248, 0.05)');
+    }
+    spot.addColorStop(1, 'rgba(9, 14, 24, 0)');
+    g.fillStyle = spot;
+    g.fillRect(0, 0, cssW, cssH);
+
+    // Corner calibration brackets
+    g.strokeStyle = 'rgba(245, 158, 11, 0.30)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.moveTo(14, 24); g.lineTo(14, 14); g.lineTo(28, 14);
+    g.moveTo(cssW - 28, 14); g.lineTo(cssW - 14, 14); g.lineTo(cssW - 14, 24);
+    g.moveTo(14, cssH - 24); g.lineTo(14, cssH - 14); g.lineTo(28, cssH - 14);
+    g.moveTo(cssW - 28, cssH - 14); g.lineTo(cssW - 14, cssH - 14); g.lineTo(cssW - 14, cssH - 24);
+    g.stroke();
+
+    // Render large high-detail live top-down customized car
+    try {
+      ctx = g;
+      g.save();
+      g.translate(cssW * 0.47, cssH * 0.53);
+      const scale = spec.isBike ? 3.2 : (spec.isF1 ? 2.75 : 2.95);
+      g.scale(scale, scale);
+      drawCarSprite(0, 0, -0.18, 0, false, null, 0, spec.isBike ? 0.18 : 0, 0, carKey, 0.62, 0, 0, null, spec);
+      g.restore();
+    } finally {
+      ctx = mainCtx;
+    }
+
+    g.restore();
+  }
+
+  function setCarBuildPart(carKey, partKey, value, noteText = '') {
+    const next = sanitizeCarBuild({ ...getCarBuild(carKey), [partKey]: value });
+    if (hasCustomMods(next)) {
+      customBuilds[carKey] = next;
+    } else {
+      delete customBuilds[carKey];
+    }
+    saveStorage(TUNING_STORAGE_KEY, customBuilds);
+    customLastNote = noteText || '';
+    renderCustomShopUI();
+    renderGarageSelector();
+    if (overlayOpen) {
+      renderIdleFrame();
+    }
+  }
+
+  function resetCarBuild(carKey) {
+    delete customBuilds[carKey];
+    saveStorage(TUNING_STORAGE_KEY, customBuilds);
+    customLastNote = 'Restored to factory OEM spec.';
+    renderCustomShopUI();
+    renderGarageSelector();
+    if (overlayOpen) {
+      renderIdleFrame();
+    }
+  }
+
+  function formatDeltaEl(el, delta) {
+    if (!el) return;
+    if (!delta) {
+      el.textContent = '';
+      el.className = 'custom-delta';
+    } else if (delta > 0) {
+      el.textContent = `+${delta}`;
+      el.className = 'custom-delta pos';
+    } else {
+      el.textContent = `${delta}`;
+      el.className = 'custom-delta neg';
+    }
+  }
+
+  function renderCustomShopUI() {
+    if (!dom.panelCustom) return;
+    const carKey = selectedCarKey;
+    const baseSpec = CAR_PRESETS[carKey] || CAR_PRESETS.AE86;
+    const tunedSpec = getActiveCarSpec(carKey, true);
+    const build = tunedSpec.customBuild || createDefaultCarBuild();
+    const tierObj = CAR_TIERS.find((t) => t.id === baseSpec.tier) || CAR_TIERS[0];
+
+    if (dom.customCarTier) dom.customCarTier.textContent = tierObj.name.toUpperCase();
+    if (dom.customCarTitle) dom.customCarTitle.textContent = baseSpec.name;
+    if (dom.customCarSpeed) dom.customCarSpeed.textContent = String(tunedSpec.topKmh);
+    formatDeltaEl(dom.customSpeedDelta, tunedSpec.topKmh - baseSpec.topKmh);
+
+    const bSt = baseSpec.stats || { speed: 60, accel: 60, grip: 60, drift: 60 };
+    const tSt = tunedSpec.stats || bSt;
+    if (dom.cStatBarSpeed) dom.cStatBarSpeed.style.width = `${tSt.speed}%`;
+    if (dom.cStatBarAccel) dom.cStatBarAccel.style.width = `${tSt.accel}%`;
+    if (dom.cStatBarGrip) dom.cStatBarGrip.style.width = `${tSt.grip}%`;
+    if (dom.cStatBarDrift) dom.cStatBarDrift.style.width = `${tSt.drift}%`;
+    if (dom.cStatNumSpeed) dom.cStatNumSpeed.textContent = String(tSt.speed);
+    if (dom.cStatNumAccel) dom.cStatNumAccel.textContent = String(tSt.accel);
+    if (dom.cStatNumGrip) dom.cStatNumGrip.textContent = String(tSt.grip);
+    if (dom.cStatNumDrift) dom.cStatNumDrift.textContent = String(tSt.drift);
+    formatDeltaEl(dom.cStatDeltaSpeed, tSt.speed - bSt.speed);
+    formatDeltaEl(dom.cStatDeltaAccel, tSt.accel - bSt.accel);
+    formatDeltaEl(dom.cStatDeltaGrip, tSt.grip - bSt.grip);
+    formatDeltaEl(dom.cStatDeltaDrift, tSt.drift - bSt.drift);
+
+    // Downforce bar normalized up to 1000
+    const baseDf = Math.round(baseSpec.downforce || 0);
+    const tunedDf = Math.round(tunedSpec.downforce || 0);
+    const dfPct = Math.min(100, Math.round((tunedDf / 950) * 100));
+    if (dom.cStatBarDf) dom.cStatBarDf.style.width = `${dfPct}%`;
+    if (dom.cStatNumDf) dom.cStatNumDf.textContent = String(tunedDf);
+    formatDeltaEl(dom.cStatDeltaDf, tunedDf - baseDf);
+
+    if (dom.customBuildSummary) dom.customBuildSummary.textContent = getBuildSummary(build);
+    if (dom.btnResetCustom) dom.btnResetCustom.disabled = !hasCustomMods(build);
+
+    const renderOptButtons = (container, valEl, options, partKey, activeId) => {
+      if (!container) return;
+      container.innerHTML = '';
+      const activeOpt = options.find((o) => o.id === activeId) || options[0];
+      if (valEl) valEl.textContent = activeOpt.label;
+      for (const opt of options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isAct = opt.id === activeId;
+        btn.className = `custom-opt-btn${isAct ? ' active' : ''}`;
+        btn.setAttribute('aria-pressed', String(isAct));
+        btn.dataset.part = partKey;
+        btn.dataset.val = opt.id;
+        btn.innerHTML = `<strong>${opt.label}</strong><span>${opt.short || ''}</span>`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { audio.init(); } catch {}
+          setCarBuildPart(carKey, partKey, opt.id, opt.desc || `${opt.label} equipped.`);
+          btn.blur();
+        });
+        container.appendChild(btn);
+      }
+    };
+
+    renderOptButtons(dom.customSuspensionOpts, dom.customSuspensionVal, SUSPENSION_OPTIONS, 'suspension', build.suspension);
+    renderOptButtons(dom.customTireOpts, dom.customTireVal, TIRE_OPTIONS, 'tires', build.tires);
+    renderOptButtons(dom.customTransOpts, dom.customTransVal, TRANSMISSION_OPTIONS, 'transmission', build.transmission);
+    renderOptButtons(dom.customBodykitOpts, dom.customBodykitVal, BODYKIT_OPTIONS, 'bodykit', build.bodykit);
+    renderOptButtons(dom.customWingOpts, dom.customWingVal, WING_OPTIONS, 'wing', build.wing);
+    renderOptButtons(dom.customHoodOpts, dom.customHoodVal, HOOD_OPTIONS, 'hood', build.hood);
+
+    const hideBodyParts = Boolean(baseSpec.isBike || baseSpec.isF1);
+    if (dom.customBodykitGroup) dom.customBodykitGroup.classList.toggle('dimmed', hideBodyParts);
+    if (dom.customHoodGroup) dom.customHoodGroup.classList.toggle('dimmed', hideBodyParts);
+
+    // Paint swatches
+    if (dom.customPaintSwatches) {
+      dom.customPaintSwatches.innerHTML = '';
+      const activePaint = PAINT_OPTIONS.find((p) => p.id === build.paint) || PAINT_OPTIONS[0];
+      if (dom.customPaintLabel) dom.customPaintLabel.textContent = activePaint.label;
+      for (const p of PAINT_OPTIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isAct = p.id === build.paint;
+        btn.className = `custom-swatch-btn${isAct ? ' active' : ''}`;
+        btn.style.background = p.swatch;
+        btn.title = p.label;
+        btn.setAttribute('aria-label', `Paint ${p.label}`);
+        btn.setAttribute('aria-pressed', String(isAct));
+        btn.dataset.paint = p.id;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { audio.init(); } catch {}
+          setCarBuildPart(carKey, 'paint', p.id, `${p.label} body finish applied.`);
+          btn.blur();
+        });
+        dom.customPaintSwatches.appendChild(btn);
+      }
+    }
+
+    // Underglow swatches
+    if (dom.customUnderglowSwatches) {
+      dom.customUnderglowSwatches.innerHTML = '';
+      const activeGlow = UNDERGLOW_OPTIONS.find((u) => u.id === build.underglow) || UNDERGLOW_OPTIONS[0];
+      if (dom.customUnderglowLabel) dom.customUnderglowLabel.textContent = activeGlow.label;
+      for (const u of UNDERGLOW_OPTIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isAct = u.id === build.underglow;
+        btn.className = `custom-swatch-btn${u.id === 'NONE' ? ' is-off' : ''}${isAct ? ' active' : ''}`;
+        if (u.id !== 'NONE') btn.style.background = u.swatch;
+        btn.title = `Underglow: ${u.label}`;
+        btn.setAttribute('aria-label', `Underglow ${u.label}`);
+        btn.setAttribute('aria-pressed', String(isAct));
+        btn.dataset.underglow = u.id;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          try { audio.init(); } catch {}
+          setCarBuildPart(
+            carKey,
+            'underglow',
+            u.id,
+            u.id === 'NONE' ? 'Underglow kit disabled.' : `${u.label} neon underglow kit installed.`
+          );
+          btn.blur();
+        });
+        dom.customUnderglowSwatches.appendChild(btn);
+      }
+    }
+
+    if (dom.customPartNote) {
+      if (customLastNote) {
+        dom.customPartNote.textContent = customLastNote;
+      } else if (hideBodyParts) {
+        dom.customPartNote.textContent = 'Suspension, tire compound, gearbox, paint & underglow active on open-chassis machines.';
+      } else {
+        const susp = SUSPENSION_OPTIONS.find((o) => o.id === build.suspension) || SUSPENSION_OPTIONS[0];
+        const tire = TIRE_OPTIONS.find((o) => o.id === build.tires) || TIRE_OPTIONS[0];
+        dom.customPartNote.textContent = `${susp.desc} · ${tire.desc}`;
+      }
+    }
+
+    renderCustomPreview(carKey);
+  }
+
   function renderGarageSelector() {
-    const spec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    const spec = getActiveCarSpec(selectedCarKey, true);
+    const build = spec.customBuild || createDefaultCarBuild();
     const tierObj = CAR_TIERS.find((t) => t.id === activeGarageTierId) || CAR_TIERS[0];
 
     if (dom.garageTierRail) {
@@ -1083,9 +1408,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.garageCarStrip.innerHTML = '';
       dom.garageCarStrip.classList.toggle('cols-2', tierObj.cars.length <= 2);
       for (const carKey of tierObj.cars) {
-        const cSpec = CAR_PRESETS[carKey];
+        const cSpec = getActiveCarSpec(carKey, true);
         if (!cSpec) continue;
         const isSel = carKey === selectedCarKey;
+        const modded = hasCustomMods(cSpec.customBuild);
         const card = document.createElement('button');
         card.type = 'button';
         card.className = `garage-car-card${isSel ? ' active' : ''}`;
@@ -1099,7 +1425,7 @@ function getCarGhostStorageKey(courseId, carKey) {
             <span class="gcc-name"><span class="cat-dot ${dotCls}" aria-hidden="true"></span>${stripLabel}</span>
             <span class="gcc-kmh">${cSpec.topKmh}</span>
           </div>
-          <span class="gcc-sub">${cSpec.tagline}</span>
+          <span class="gcc-sub">${modded ? 'Tuned · ' + cSpec.tagline : cSpec.tagline}</span>
         `;
         card.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1118,6 +1444,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (dom.garageCarTitle) dom.garageCarTitle.textContent = spec.name;
     if (dom.garageCarSpeed) dom.garageCarSpeed.innerHTML = `${spec.topKmh} <span>KM/H</span>`;
     if (dom.carSpecSummary) dom.carSpecSummary.textContent = spec.summary;
+    if (dom.garageModSummary) {
+      const modded = hasCustomMods(build);
+      dom.garageModSummary.classList.toggle('hidden', !modded);
+      dom.garageModSummary.textContent = modded ? `Build: ${getBuildSummary(build)}` : '';
+    }
 
     const st = spec.stats || { speed: 60, accel: 60, grip: 60, drift: 60 };
     if (dom.statBarSpeed) dom.statBarSpeed.style.width = `${st.speed}%`;
@@ -1527,6 +1858,9 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     activeGarageTierId = spec.tier || activeGarageTierId;
     renderGarageSelector();
+    if (activeModalTab === 'CUSTOM') {
+      renderCustomShopUI();
+    }
 
     for (const cKey of COURSE_ORDER) {
       const btn = dom[`btnTrack${cKey}`];
@@ -1725,9 +2059,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (gameMode !== MODE_DAILY) ensureWorldRecordGhost(dailyCourseId, key);
 
     if (changed) {
-      carStatus = createCarStatus(Boolean(CAR_PRESETS[key].isBike));
-      lastDamageFx = computeDamageEffects(damageEnabled ? carStatus : null, CAR_PRESETS[key]);
+      const nextSpec = getActiveCarSpec(key, true);
+      carStatus = createCarStatus(Boolean(nextSpec.isBike));
+      lastDamageFx = computeDamageEffects(damageEnabled ? carStatus : null, nextSpec);
       debrisParticles = [];
+      customLastNote = '';
     }
 
     if (changed && gameMode === MODE_BATTLE) {
@@ -2421,7 +2757,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     skidMarks = []; skidWriteIdx = 0;
     smokeParticles = []; sparkParticles = []; flameParticles = []; debrisParticles = []; floatingPopups = [];
     tailTrailL = []; tailTrailR = []; tailTrailC = [];
-    const activeSpec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    const activeSpec = getActiveCarSpec(selectedCarKey, true);
     carStatus = createCarStatus(Boolean(activeSpec.isBike));
     lastDamageFx = computeDamageEffects(damageEnabled ? carStatus : null, activeSpec);
     currentGhostRec = [];
@@ -2735,7 +3071,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (car.flutterCooldown > 0) car.flutterCooldown = Math.max(0, car.flutterCooldown - dt);
     if (car.gutterPopupCooldown > 0) car.gutterPopupCooldown = Math.max(0, car.gutterPopupCooldown - dt);
 
-    const spec = CAR_PRESETS[selectedCarKey];
+    const spec = getActiveCarSpec(selectedCarKey, true);
     if (!overlayOpen && !runFinished && !runCrashed) {
       if (gameMode === MODE_UNLIM) {
         const targetUnlim = computeUnlimitedAtmosphere(scoreState.distanceMeters / 260, 3);
@@ -2880,7 +3216,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       const targetRotor = (car.braking && Math.abs(vForward) > 120) ? Math.min(1, Math.abs(vForward) / 420) : 0;
       car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
 
-      const tuckDrag = ((Math.abs(car.leanAngle) < 0.25 && throttleInput > 0) ? 0.00021 : 0.00027) * damageFx.dragMult;
+      const tuckDrag = ((Math.abs(car.leanAngle) < 0.25 && throttleInput > 0) ? 0.00021 : 0.00027) * (spec.dragMult || 1) * damageFx.dragMult;
       const drag = vForward * (0.26 * (0.8 + 0.2 * damageFx.dragMult)) + vForward * Math.abs(vForward) * tuckDrag;
       const penSpeedCap = penaltyPowerCap < 1.0 ? maxSpeed * (0.58 + 0.42 * penaltyPowerCap) : (maxSpeed + 45);
       if (penaltyPowerCap < 1.0 && vForward > penSpeedCap) {
@@ -2988,7 +3324,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       car.rotorGlow += (targetRotor - car.rotorGlow) * Math.min(1, (targetRotor > car.rotorGlow ? 9.5 : 3.2) * dt);
 
       const baseAeroDragK = spec.isF1 ? 0.00026 : (spec.isHyper ? 0.00028 : (spec.isGT3 ? 0.00033 : 0.00037));
-      const aeroDragK = baseAeroDragK * damageFx.dragMult;
+      const aeroDragK = baseAeroDragK * (spec.dragMult || 1) * damageFx.dragMult;
       const rollDragK = 0.30 * (0.78 + 0.22 * damageFx.dragMult);
       const drag = vForward * rollDragK + vForward * Math.abs(vForward) * aeroDragK;
       const penSpeedCap = penaltyPowerCap < 1.0 ? maxSpeed * (0.58 + 0.42 * penaltyPowerCap) : (maxSpeed + 45);
@@ -3018,7 +3354,8 @@ function getCarGhostStorageKey(courseId, carKey) {
       vLat *= (1 - latDamp * dt);
 
       car.leanAngle = 0; car.wheelie = 0;
-      const rollScale = spec.isF1 ? 0.25 : (spec.isHyper ? 0.36 : (spec.isGT3 ? 0.54 : 1.0));
+      const baseRollScale = spec.isF1 ? 0.25 : (spec.isHyper ? 0.36 : (spec.isGT3 ? 0.54 : 1.0));
+      const rollScale = baseRollScale * (spec.rollScaleMult || 1);
       const targetRoll = Math.max(-1, Math.min(1, ((vLat * 0.0032) - (car.angVel * 0.16)) * rollScale));
       car.bodyRoll += (targetRoll - car.bodyRoll) * Math.min(1, 9.5 * dt);
     }
@@ -3065,8 +3402,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     const liftedAtBoostRpm = car.prevThrottle > 0 && throttleInput === 0 && car.rpmNorm > 0.54;
     const shiftedGear = typeof car.gear === 'number' && typeof car.prevGear === 'number' && car.gear !== car.prevGear && car.speed > 175;
     if ((liftedAtHighRpm || shiftedGear) && car.backfireCooldown <= 0) {
-      spawnBackfire(nfx, nfy, nrx, nry, Boolean(spec.isF1 || spec.isHyper));
-      car.backfireCooldown = spec.isF1 ? 0.22 : ((spec.isHyper || spec.isGT3 || spec.isRally) ? 0.26 : 0.34);
+      spawnBackfire(nfx, nfy, nrx, nry, Boolean(spec.isF1 || spec.isHyper || spec.shiftPopBoost));
+      const baseCd = spec.isF1 ? 0.22 : ((spec.isHyper || spec.isGT3 || spec.isRally) ? 0.26 : 0.34);
+      car.backfireCooldown = spec.shiftPopBoost ? baseCd * 0.76 : baseCd;
     }
     if (spec.isRally && (liftedAtBoostRpm || shiftedGear) && car.flutterCooldown <= 0) {
       audio.playTurboFlutter(Math.max(0.55, car.rpmNorm));
@@ -3666,8 +4004,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.restore();
   }
 
-  function drawF1Sprite(braking, rotorGlow, headlightScale = 1, activeTick = tickCount, dmg = null) {
+  function drawF1Sprite(spec, braking, rotorGlow, headlightScale = 1, activeTick = tickCount, dmg = null) {
     const low = gfxQuality === 'LOW';
+    const bodyCol = (spec && spec.bodyColor) || '#dc142c';
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const beamAlpha = Math.min(0.5, 0.38 * headlightScale);
@@ -3711,14 +4050,14 @@ function getCarGhostStorageKey(courseId, carKey) {
 
     if (!dmg || !dmg.detached.frontAero) {
       ctx.fillStyle = '#181d26'; ctx.fillRect(21, -12.2, 4.5, 24.4);
-      ctx.fillStyle = '#dc142c'; ctx.fillRect(22, -12.5, 3, 2.2); ctx.fillRect(22, 10.3, 3, 2.2);
+      ctx.fillStyle = bodyCol; ctx.fillRect(22, -12.5, 3, 2.2); ctx.fillRect(22, 10.3, 3, 2.2);
     } else {
       // Torn nosecone carbon stub
       ctx.fillStyle = '#1f2937'; ctx.fillRect(21, -3.4, 3.2, 6.8);
     }
     ctx.fillStyle = '#12161f'; ctx.beginPath(); ctx.roundRect(-19, -9.0, 26, 18.0, 3); ctx.fill();
 
-    ctx.fillStyle = '#dc142c';
+    ctx.fillStyle = bodyCol;
     ctx.beginPath();
     ctx.moveTo(-18, -7.8); ctx.lineTo(4, -7.8); ctx.lineTo(10, -4.5); ctx.lineTo(25, -2.2);
     ctx.lineTo(25, 2.2); ctx.lineTo(10, 4.5); ctx.lineTo(4, 7.8); ctx.lineTo(-18, 7.8);
@@ -3728,7 +4067,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = '#0b0e14'; ctx.beginPath(); ctx.ellipse(-1, 0, 6.2, 3.4, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#ffe033'; ctx.beginPath(); ctx.arc(-2.5, 0, 2.7, 0, Math.PI * 2); ctx.fill();
 
-    if (!dmg || !dmg.detached.rearAero) {
+    const hasCustomWing = Boolean(spec && spec.customBuild && spec.customBuild.wing !== 'STOCK');
+    if (!hasCustomWing && (!dmg || !dmg.detached.rearAero)) {
       ctx.fillStyle = '#151a24'; ctx.fillRect(-25.5, -10.5, 5.5, 21);
       ctx.fillStyle = '#ffffff'; ctx.fillRect(-24.5, -8.5, 2.2, 17);
       ctx.fillStyle = braking ? '#ff1e42' : '#9c162b';
@@ -3746,8 +4086,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.restore();
     }
   }
-  function drawMotoGPSprite(lean, braking, rotorGlow, wheelie = 0, headlightScale = 1) {
+  function drawMotoGPSprite(spec, lean, braking, rotorGlow, wheelie = 0, headlightScale = 1) {
     const low = gfxQuality === 'LOW';
+    const bikeCol = (spec && spec.bodyColor) || '#39e75f';
     const latShift = lean * 5.2; // Bike & rider visibly lean sideways into the apex!
     const wheelieScale = 1 + wheelie * 0.07;
     ctx.scale(wheelieScale, 1 + wheelie * 0.03);
@@ -3798,8 +4139,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = '#5c6678';
     ctx.fillRect(-20.5, 1.6 + latShift * 0.4, 6.5, 2.2);
 
-    // Kawasaki Factory Racing Lime-Green Aero Fairing & Tail Cowl
-    ctx.fillStyle = '#39e75f';
+    // Aero Fairing & Tail Cowl
+    ctx.fillStyle = bikeCol;
     ctx.beginPath();
     ctx.moveTo(18.5, latShift * 0.55);
     ctx.lineTo(8.5, -5.2 + latShift * 0.7);
@@ -3811,7 +4152,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.closePath();
     ctx.fill();
 
-    // Black Monster/Factory Carbon Side Slashes & Tinted Bubble Windscreen
+    // Carbon Side Slashes & Tinted Bubble Windscreen
     ctx.fillStyle = '#10151e';
     ctx.fillRect(-5, -4.4 + latShift * 0.65, 9, 1.4);
     ctx.fillRect(-5, 3.0 + latShift * 0.65, 9, 1.4);
@@ -3822,24 +4163,24 @@ function getCarGhostStorageKey(courseId, carKey) {
     const riderShift = lean * 8.4;
     if (Math.abs(lean) > 0.25) {
       const kSide = Math.sign(lean);
-      ctx.fillStyle = '#181e29'; // Leathers knee extending out
+      ctx.fillStyle = '#181e29';
       ctx.beginPath();
       ctx.ellipse(-2.5, riderShift + kSide * 3.2, 3.8, 2.5, kSide * 0.4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#39e75f'; // Lime knee puck
+      ctx.fillStyle = bikeCol;
       ctx.beginPath();
       ctx.arc(-2.2, riderShift + kSide * 5.0, 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Rider Torso (Black/Green Factory Leathers)
+    // Rider Torso (Black/Accent Factory Leathers)
     ctx.fillStyle = '#151a24';
     ctx.beginPath(); ctx.ellipse(-4.5, riderShift * 0.82, 7.2, 4.1, lean * 0.18, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#39e75f';
-    ctx.fillRect(-9.5, -2.2 + riderShift * 0.82, 6.5, 4.4); // Aero speed-hump
+    ctx.fillStyle = bikeCol;
+    ctx.fillRect(-9.5, -2.2 + riderShift * 0.82, 6.5, 4.4);
 
-    // Rider Helmet (Kawasaki Lime & White Visor)
-    ctx.fillStyle = '#39e75f';
+    // Rider Helmet
+    ctx.fillStyle = bikeCol;
     ctx.beginPath(); ctx.arc(2.5, riderShift * 0.95, 3.7, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#111622';
     ctx.fillRect(3.2, -2.4 + riderShift * 0.95, 2.4, 4.8);
@@ -3858,8 +4199,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
-  function drawQuattroSprite(roll, braking, rotorGlow, headlightScale = 1, dmg = null) {
+  function drawQuattroSprite(spec, roll, braking, rotorGlow, headlightScale = 1, dmg = null) {
     const low = gfxQuality === 'LOW';
+    const customPaint = Boolean(spec && spec.customBuild && spec.customBuild.paint !== 'STOCK');
+    const bodyCol = (spec && spec.bodyColor) || '#f5f7fb';
+    const roofCol = (spec && spec.roofColor) || '#f5f7fb';
     // Wide Quad-Pod Group B Rally High-Beams
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -3903,34 +4247,36 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = '#181e29';
     ctx.beginPath(); ctx.roundRect(-22.5, -12.4, 45.5, 24.8, 3); ctx.fill();
 
-    // Stark Audi Sport White Shell
-    ctx.fillStyle = '#f5f7fb';
+    // Body Shell
+    ctx.fillStyle = bodyCol;
     ctx.beginPath(); ctx.roundRect(-21.5, -11.5, 44.5, 23.0, 2.5); ctx.fill();
 
-    // Iconic Audi Sport Yellow / Grey / Charcoal Diagonal Rally Livery
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect(-21.5, -11.5, 44.5, 23.0, 2.5); ctx.clip();
-    ctx.fillStyle = '#facc15'; // Audi Sport Rally Yellow
-    ctx.beginPath();
-    ctx.moveTo(4, -12); ctx.lineTo(15.5, -12); ctx.lineTo(10, 12); ctx.lineTo(-1.5, 12);
-    ctx.closePath(); ctx.fill();
-    ctx.fillRect(-21.5, -11.5, 44.5, 2.0);
-    ctx.fillRect(-21.5, 9.5, 44.5, 2.0);
+    // Iconic Audi Sport Rally Livery (preserved in stock paint, subtle accent in custom paint)
+    if (!customPaint) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(-21.5, -11.5, 44.5, 23.0, 2.5); ctx.clip();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(4, -12); ctx.lineTo(15.5, -12); ctx.lineTo(10, 12); ctx.lineTo(-1.5, 12);
+      ctx.closePath(); ctx.fill();
+      ctx.fillRect(-21.5, -11.5, 44.5, 2.0);
+      ctx.fillRect(-21.5, 9.5, 44.5, 2.0);
 
-    ctx.fillStyle = '#94a3b8'; // Silver-grey stripe
-    ctx.beginPath();
-    ctx.moveTo(-4, -12); ctx.lineTo(4.2, -12); ctx.lineTo(-1.3, 12); ctx.lineTo(-9.5, 12);
-    ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.moveTo(-4, -12); ctx.lineTo(4.2, -12); ctx.lineTo(-1.3, 12); ctx.lineTo(-9.5, 12);
+      ctx.closePath(); ctx.fill();
 
-    ctx.fillStyle = '#1e293b'; // Charcoal stripe
-    ctx.beginPath();
-    ctx.moveTo(-10.5, -12); ctx.lineTo(-3.8, -12); ctx.lineTo(-9.3, 12); ctx.lineTo(-16, 12);
-    ctx.closePath(); ctx.fill();
-    ctx.restore();
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(-10.5, -12); ctx.lineTo(-3.8, -12); ctx.lineTo(-9.3, 12); ctx.lineTo(-16, 12);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
 
     // Protruding Group B Snow-Plow Front Air Dam & Yellow Splitter
     if (!dmg || !dmg.detached.frontAero) {
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = customPaint ? '#181e29' : '#facc15';
       ctx.fillRect(21.5, -11.4, 3.2, 22.8);
       ctx.fillStyle = '#111622';
       ctx.fillRect(19.2, -9.8, 2.6, 19.6);
@@ -3946,11 +4292,12 @@ function getCarGhostStorageKey(courseId, carKey) {
     const rShift = roll * 2.2;
     ctx.fillStyle = '#0d1320';
     ctx.beginPath(); ctx.roundRect(-13.5, -8.5 + rShift * 0.6, 22.5, 17.0, 2); ctx.fill();
-    ctx.fillStyle = '#f5f7fb';
+    ctx.fillStyle = roofCol;
     ctx.fillRect(-9.5, -7.0 + rShift, 12.0, 14.0);
-    // Yellow Audi Sport roof accent + black rally roof air scoop
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(-9.5, -7.0 + rShift, 3.2, 14.0);
+    if (!customPaint) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-9.5, -7.0 + rShift, 3.2, 14.0);
+    }
     ctx.fillStyle = '#141a24';
     ctx.fillRect(-2.5, -2.0 + rShift, 4.2, 4.0);
 
@@ -3960,10 +4307,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillRect(11.5, 4.5, 5.5, 2.0);
 
     // Massive Boxed Group B Rear Bi-Plane Wing with Yellow Endplates
-    if (!dmg || !dmg.detached.rearAero) {
+    const hasCustomWing = Boolean(spec && spec.customBuild && spec.customBuild.wing !== 'STOCK');
+    if (!hasCustomWing && (!dmg || !dmg.detached.rearAero)) {
       ctx.fillStyle = '#141923';
       ctx.fillRect(-23.8, -11.4, 5.2, 22.8);
-      ctx.fillStyle = '#f5f7fb';
+      ctx.fillStyle = bodyCol;
       ctx.fillRect(-22.6, -10.2, 2.2, 20.4);
       ctx.fillStyle = '#facc15';
       ctx.fillRect(-24.2, -12.0, 6.2, 2.0);
@@ -4084,8 +4432,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(cabX + 7.2, -3.4 + rShift, 5.0, 6.8);
 
-    // Wide carbon swan-neck GT3 rear wing & endplates (hidden when detached)
-    if (!dmg || !dmg.detached.rearAero) {
+    // Wide carbon swan-neck GT3 rear wing & endplates (hidden when detached or replaced by custom wing)
+    const hasCustomWing = Boolean(spec && spec.customBuild && spec.customBuild.wing !== 'STOCK');
+    if (!hasCustomWing && (!dmg || !dmg.detached.rearAero)) {
       ctx.fillStyle = '#111622';
       ctx.fillRect(-len - 2.4, -wid - 0.5, 4.8, wid * 2 + 1.0);
       ctx.fillStyle = spec.accentColor || '#f8fafc';
@@ -4201,12 +4550,13 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.arc(6.5, rShift * 0.7, 5.2, -1.05, 1.05);
     ctx.stroke();
 
-    // Accent aero trim & model-specific rear aero (hidden when detached)
+    // Accent aero trim & model-specific rear aero (hidden when detached or replaced by custom wing)
+    const hasCustomWing = Boolean(spec && spec.customBuild && spec.customBuild.wing !== 'STOCK');
     if (isValkyrie) {
       // Valkyrie AMR Pro: central dorsal shark fin + full-width active AMR wing
       ctx.fillStyle = spec.bodyColor;
       ctx.fillRect(-len + 2, -1.1 + rShift * 0.5, 14.5, 2.2);
-      if (!dmg || !dmg.detached.rearAero) {
+      if (!hasCustomWing && (!dmg || !dmg.detached.rearAero)) {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(-len - 2.2, -wid - 0.3, 4.6, wid * 2 + 0.6);
         ctx.fillStyle = spec.bodyColor;
@@ -4217,7 +4567,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       // Jesko Absolut: low-drag longtail with iconic twin F-15 vertical rear fins
       ctx.fillStyle = spec.accentColor || '#fed7aa';
       ctx.fillRect(-len + 3, -0.7, 12, 1.4);
-      if (!dmg || !dmg.detached.rearAero) {
+      if (!hasCustomWing && (!dmg || !dmg.detached.rearAero)) {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(-len - 2.8, -5.8, 8.8, 1.7);
         ctx.fillRect(-len - 2.8, 4.1, 8.8, 1.7);
@@ -4361,16 +4711,258 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
   }
 
+  function drawCustomUnderglow(spec, roll = 0, low = false) {
+    if (!spec || !spec.underglowRgb) return;
+    const [r, g, b] = spec.underglowRgb;
+    const len = (spec.halfLen || 22) + (spec.isBike ? 4 : 9.5);
+    const wid = (spec.halfWid || 11) + (spec.isBike ? 4.5 : 8.5) + (spec.visualWidthAdd || 0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (low) {
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.24)`;
+      ctx.beginPath();
+      ctx.ellipse(0, roll * 1.1, len + 2, wid + 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
+      ctx.beginPath();
+      ctx.roundRect(-(spec.halfLen || 22) - 2.5, -(spec.halfWid || 11) - 3.0 - (spec.visualWidthAdd || 0), ((spec.halfLen || 22) + 2.5) * 2, ((spec.halfWid || 11) + 3.0 + (spec.visualWidthAdd || 0)) * 2, 6);
+      ctx.fill();
+    } else {
+      ctx.save();
+      ctx.scale(1, wid / Math.max(1, len));
+      const grad = ctx.createRadialGradient(0, roll * 1.2, 4, 0, roll * 1.2, len + 4);
+      grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.62)`);
+      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.28)`);
+      grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, roll * 1.2, len + 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Bright neon LED strips along rocker edges
+      const hL = spec.halfLen || 22;
+      const hW = (spec.halfWid || 11) + (spec.visualWidthAdd || 0);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.72)`;
+      ctx.fillRect(-hL * 0.72, -hW - 2.0, hL * 1.44, 2.2);
+      ctx.fillRect(-hL * 0.72, hW - 0.2, hL * 1.44, 2.2);
+      ctx.fillRect(hL - 0.8, -hW * 0.72, 2.2, hW * 1.44);
+      ctx.fillRect(-hL - 1.4, -hW * 0.72, 2.2, hW * 1.44);
+    }
+    ctx.restore();
+  }
+
+  function drawCustomBodyKit(spec, damageState = null) {
+    const build = spec && spec.customBuild;
+    if (!build || build.bodykit === 'STOCK' || spec.isBike || spec.isF1) return;
+    const kit = build.bodykit;
+    const len = spec.halfLen || 22;
+    const wid = spec.halfWid || 11;
+    const frontIntact = !damageState || !damageState.detached.frontAero;
+
+    // Front carbon splitter
+    if (frontIntact) {
+      const splitExt = kit === 'GT_AERO' ? 4.4 : (kit === 'WIDEBODY' ? 3.5 : 2.6);
+      const splitWid = wid + (kit === 'LIP_KIT' ? 0.6 : 2.4);
+      ctx.fillStyle = '#0d121c';
+      ctx.beginPath();
+      ctx.roundRect(len - 2.2, -splitWid, splitExt + 2.2, splitWid * 2, 2.2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      // GT Aero front dive-plane canards + metallic splitter rods
+      if (kit === 'GT_AERO') {
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.moveTo(len - 3.5, -splitWid - 1.5);
+        ctx.lineTo(len + 1.8, -splitWid + 0.5);
+        ctx.lineTo(len - 1.0, -splitWid + 2.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(len - 3.5, splitWid + 1.5);
+        ctx.lineTo(len + 1.8, splitWid - 0.5);
+        ctx.lineTo(len - 1.0, splitWid - 2.2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(len - 1, -4.6); ctx.lineTo(len + 3.6, -4.6);
+        ctx.moveTo(len - 1, 4.6); ctx.lineTo(len + 3.6, 4.6);
+        ctx.stroke();
+      }
+    }
+
+    // Side skirts
+    const skirtOut = kit === 'LIP_KIT' ? 1.1 : 2.1;
+    ctx.fillStyle = '#0d121c';
+    ctx.fillRect(-len * 0.52, -wid - skirtOut, len * 1.04, skirtOut + 0.8);
+    ctx.fillRect(-len * 0.52, wid - 0.8, len * 1.04, skirtOut + 0.8);
+
+    // Widebody overfender flares around all 4 wheel arches
+    if (kit === 'WIDEBODY' || kit === 'GT_AERO') {
+      const flareOut = kit === 'GT_AERO' ? 2.8 : 2.5;
+      const arches = [
+        { x: len * 0.54, w: 12.2 },
+        { x: -len * 0.56, w: 13.0 }
+      ];
+      for (const a of arches) {
+        // Carbon outer lip
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.roundRect(a.x - a.w * 0.5, -wid - flareOut - 0.5, a.w, (wid + flareOut + 0.5) * 2, 3.2);
+        ctx.fill();
+        // Body-colored widebody arch flare
+        ctx.fillStyle = spec.bodyColor || '#f1f5f9';
+        ctx.beginPath();
+        ctx.roundRect(a.x - a.w * 0.44, -wid - flareOut + 0.3, a.w * 0.88, (wid + flareOut - 0.3) * 2, 2.4);
+        ctx.fill();
+        // Subtle overfender bolt/cut line accent
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.fillRect(a.x - a.w * 0.32, -wid - flareOut + 1.2, a.w * 0.64, 0.8);
+        ctx.fillRect(a.x - a.w * 0.32, wid + flareOut - 2.0, a.w * 0.64, 0.8);
+      }
+    }
+
+    // GT Aero rear carbon diffuser strakes
+    if (kit === 'GT_AERO') {
+      ctx.fillStyle = '#0c1018';
+      ctx.fillRect(-len - 2.8, -wid * 0.82, 3.4, wid * 1.64);
+      ctx.fillStyle = '#475569';
+      for (const fy of [-6.0, -2.0, 2.0, 6.0]) {
+        ctx.fillRect(-len - 3.4, fy - 0.45, 3.2, 0.9);
+      }
+    }
+  }
+
+  function drawCustomAeroOverlay(spec, roll = 0, damageState = null) {
+    const build = spec && spec.customBuild;
+    if (!build) return;
+    const len = spec.halfLen || 22;
+    const wid = spec.halfWid || 11;
+
+    // Carbon / Vented Carbon Hood (for closed-body 4-wheel cars)
+    if ((build.hood === 'CARBON' || build.hood === 'VENTED') && !spec.isBike && !spec.isF1) {
+      const hx = spec.isHyper ? 10.5 : 9.6;
+      const hw = Math.max(6.5, len - hx - 2.4);
+      const hh = (wid - 2.8) * 2;
+      ctx.save();
+      ctx.fillStyle = '#141a24';
+      ctx.beginPath();
+      ctx.roundRect(hx, -hh * 0.5, hw, hh, 2.0);
+      ctx.fill();
+
+      // Carbon diagonal weave highlights
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (let gx = hx + 1.8; gx < hx + hw - 0.5; gx += 2.6) {
+        ctx.moveTo(gx, -hh * 0.45);
+        ctx.lineTo(gx - 1.4, hh * 0.45);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(hx + 0.3, -hh * 0.5 + 0.3, hw - 0.6, hh - 0.6);
+
+      if (build.hood === 'VENTED') {
+        // Twin dark extractor louvre vents
+        ctx.fillStyle = '#070a10';
+        const vw = Math.max(3.6, hw * 0.52);
+        const vx = hx + (hw - vw) * 0.5;
+        ctx.fillRect(vx, -hh * 0.36, vw, 2.8);
+        ctx.fillRect(vx, hh * 0.36 - 2.8, vw, 2.8);
+        ctx.fillStyle = '#475569';
+        for (let sx = vx + 1.1; sx < vx + vw - 0.6; sx += 1.6) {
+          ctx.fillRect(sx, -hh * 0.34, 0.55, 2.4);
+          ctx.fillRect(sx, hh * 0.36 - 2.6, 0.55, 2.4);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Custom Rear Wings (respects Assetto Corsa rearAero detachment!)
+    if (build.wing !== 'STOCK' && (!damageState || !damageState.detached.rearAero)) {
+      const wing = build.wing;
+      if (spec.isBike) {
+        // Compact MotoGP tail winglet for bikes
+        const wSpan = wing === 'TIME_ATTACK' ? 7.6 : (wing === 'GT_CARBON' ? 6.2 : 4.6);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-19.5, -wSpan * 0.5, 2.6, wSpan);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-19.8, -wSpan * 0.5 - 0.4, 3.0, 0.8);
+        ctx.fillRect(-19.8, wSpan * 0.5 - 0.4, 3.0, 0.8);
+      } else if (wing === 'DUCKTAIL') {
+        const halfSpan = wid + (spec.visualWidthAdd ? 0.8 : 0.0);
+        ctx.fillStyle = spec.bodyColor || '#f1f5f9';
+        ctx.beginPath();
+        ctx.roundRect(-len - 1.2, -halfSpan + 0.8, 3.6, (halfSpan - 0.8) * 2, 1.4);
+        ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-len - 1.6, -halfSpan + 1.4, 1.4, (halfSpan - 1.4) * 2);
+      } else if (wing === 'GT_CARBON') {
+        const halfSpan = wid + 3.3 + (spec.visualWidthAdd ? 0.9 : 0);
+        // Twin uprights
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(-len + 0.5, -5.0, 3.6, 1.3);
+        ctx.fillRect(-len + 0.5, 3.7, 3.6, 1.3);
+        // Wide carbon mainplane blade
+        ctx.fillStyle = '#111622';
+        ctx.beginPath();
+        ctx.roundRect(-len - 3.0, -halfSpan, 4.6, halfSpan * 2, 1.2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+        ctx.fillRect(-len - 1.4, -halfSpan + 1.2, 1.0, halfSpan * 2 - 2.4);
+        // Endplates
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-len - 3.6, -halfSpan - 0.7, 6.0, 1.5);
+        ctx.fillRect(-len - 3.6, halfSpan - 0.8, 6.0, 1.5);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-len - 3.6, -halfSpan - 0.7, 1.6, 1.5);
+        ctx.fillRect(-len - 3.6, halfSpan - 0.8, 1.6, 1.5);
+      } else if (wing === 'TIME_ATTACK') {
+        const halfSpan = wid + 4.9 + (spec.visualWidthAdd ? 1.1 : 0);
+        // Swan-neck billet struts
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-len - 0.8, -5.4, 5.2, 1.4);
+        ctx.fillRect(-len - 0.8, 4.0, 5.2, 1.4);
+        // Dual-plane massive Time-Attack carbon airfoil
+        ctx.fillStyle = '#0b101b';
+        ctx.beginPath();
+        ctx.roundRect(-len - 4.4, -halfSpan, 6.2, halfSpan * 2, 1.4);
+        ctx.fill();
+        // Upper flap & Gurney lip
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-len - 4.2, -halfSpan + 1.0, 2.2, halfSpan * 2 - 2.0);
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.28)';
+        ctx.fillRect(-len - 1.2, -halfSpan + 1.0, 0.9, halfSpan * 2 - 2.0);
+        // Tall sculpted aero endplates with accent trim
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-len - 5.2, -halfSpan - 0.9, 8.0, 1.9);
+        ctx.fillRect(-len - 5.2, halfSpan - 1.0, 8.0, 1.9);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-len - 5.2, -halfSpan - 0.9, 2.2, 1.9);
+        ctx.fillRect(-len - 5.2, halfSpan - 1.0, 2.2, 1.9);
+      }
+    }
+  }
+
   function drawCarSprite(
     x, y, angle, roll, braking, ghostMode,
     rotorGlow = 0, lean = 0, wheelie = 0,
-    carKeyOverride = null, headlightScale = 1, rainLevel = 0, activeTick = tickCount, damageState = null
+    carKeyOverride = null, headlightScale = 1, rainLevel = 0, activeTick = tickCount, damageState = null,
+    customSpecOverride = null
   ) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
 
-    const spec = CAR_PRESETS[carKeyOverride || selectedCarKey] || CAR_PRESETS.AE86;
+    const spec = customSpecOverride || CAR_PRESETS[carKeyOverride || selectedCarKey] || CAR_PRESETS.AE86;
     if (ghostMode) {
       const isWR = ghostMode === 'WR';
       ctx.fillStyle = isWR ? 'rgba(250, 204, 21, 0.24)' : 'rgba(0, 240, 255, 0.22)';
@@ -4398,49 +4990,63 @@ function getCarGhostStorageKey(courseId, carKey) {
       return;
     }
 
+    const low = gfxQuality === 'LOW';
     const effHeadlight = (damageState && damageState.detached.frontAero)
       ? headlightScale * (Math.floor(activeTick / 6) % 3 === 0 ? 0.45 : 0.68)
       : headlightScale;
 
+    // 1) Underglow neon layer (beneath shadow & chassis across all 10 machines)
+    if (spec.underglowRgb) {
+      drawCustomUnderglow(spec, roll, low);
+    }
+
     if (spec.isF1) {
-      drawF1Sprite(braking, rotorGlow, effHeadlight, activeTick, damageState);
+      drawF1Sprite(spec, braking, rotorGlow, effHeadlight, activeTick, damageState);
+      drawCustomAeroOverlay(spec, roll, damageState);
       if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
       ctx.restore();
       return;
     }
     if (spec.isBike) {
-      drawMotoGPSprite(lean, braking, rotorGlow, wheelie, effHeadlight);
+      drawMotoGPSprite(spec, lean, braking, rotorGlow, wheelie, effHeadlight);
+      drawCustomAeroOverlay(spec, roll, damageState);
       if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
       ctx.restore();
       return;
     }
+
+    // 2) Body kit under-layer (splitter, skirts, widebody overfenders, GT canards & diffuser)
+    drawCustomBodyKit(spec, damageState);
+
     if (spec.isRally) {
-      drawQuattroSprite(roll, braking, rotorGlow, effHeadlight, damageState);
+      drawQuattroSprite(spec, roll, braking, rotorGlow, effHeadlight, damageState);
+      drawCustomAeroOverlay(spec, roll, damageState);
       if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
       ctx.restore();
       return;
     }
     if (spec.isGT3) {
       drawGT3Sprite(spec, roll, braking, rotorGlow, effHeadlight, rainLevel, damageState);
+      drawCustomAeroOverlay(spec, roll, damageState);
       if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
       ctx.restore();
       return;
     }
     if (spec.isHyper) {
       drawHypercarSprite(spec, roll, braking, rotorGlow, effHeadlight, rainLevel, damageState);
+      drawCustomAeroOverlay(spec, roll, damageState);
       if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
       ctx.restore();
       return;
     }
 
-    const low = gfxQuality === 'LOW';
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const wetMix = Math.max(0, Math.min(1, rainLevel));
     const beamR = Math.round(255 - 35 * wetMix);
     const beamG = 244;
     const beamB = Math.round(210 + 45 * wetMix);
-    const beamAlpha = Math.min(0.48, (0.30 + 0.06 * wetMix) * headlightScale);
+    const beamAlpha = Math.min(0.48, (0.30 + 0.06 * wetMix) * effHeadlight);
     if (low) {
       ctx.fillStyle = `rgba(${beamR}, ${beamG}, ${beamB}, ${(beamAlpha * 0.38).toFixed(3)})`;
       ctx.beginPath(); ctx.moveTo(20, -8); ctx.lineTo(250, -56); ctx.lineTo(250, 56); ctx.lineTo(20, 8); ctx.closePath(); ctx.fill();
@@ -4488,7 +5094,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.strokeStyle = 'rgba(20, 26, 38, 0.35)'; ctx.lineWidth = 1;
     ctx.strokeRect(10, -7.2, 8, 14.4);
 
-    if (spec.wing && (!damageState || !damageState.detached.rearAero)) {
+    const hasCustomWing = Boolean(spec.customBuild && spec.customBuild.wing !== 'STOCK');
+    if (spec.wing && !hasCustomWing && (!damageState || !damageState.detached.rearAero)) {
       ctx.fillStyle = spec.trimColor;
       ctx.fillRect(-21.5, -10.4, 3.5, 20.8);
     }
@@ -4503,6 +5110,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.fillStyle = brkGrad; ctx.beginPath(); ctx.arc(-23, 0, 30, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
+
+    // 3) Carbon/Vented hood + Custom Rear Wing overlay
+    drawCustomAeroOverlay(spec, roll, damageState);
+
     if (damageState) drawSpriteDamageOverlay(spec, damageState, activeTick);
     ctx.restore();
   }
@@ -4969,11 +5580,12 @@ function getCarGhostStorageKey(courseId, carKey) {
       };
     }
 
-    // Player Car (with live visual aero/fender/wheel damage & fire glow)
+    // Player Car (with custom visual mods, live aero/fender/wheel damage & fire glow)
     drawCarSprite(
       interpX, interpY, interpAngle, interpRoll, isBrakingNow, false,
       rotorNow, interpLean, interpWheelie, carKeyVal, atmo.headlightIntensity, rainLevel, refTick,
-      (!isReplay && damageEnabled) ? carStatus : null
+      (!isReplay && damageEnabled) ? carStatus : null,
+      isReplay ? null : getActiveCarSpec(carKeyVal, true)
     );
 
     // Engine Fire Flames rising above the car chassis
@@ -5528,7 +6140,7 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   function renderCarStatusHud(forceText = false) {
     if (!carStatusCtx || !carStatusCanvas) return;
-    const spec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    const spec = getActiveCarSpec(selectedCarKey, true);
     const st = carStatus;
     const fx = damageEnabled ? computeDamageEffects(st, spec) : computeDamageEffects(null, spec);
     lastDamageFx = fx;
@@ -6249,7 +6861,20 @@ function getCarGhostStorageKey(courseId, carKey) {
   }
 
   bindBtn(dom.tabSetup, () => setModalTab('SETUP'));
+  bindBtn(dom.tabCustom, () => setModalTab('CUSTOM'));
   bindBtn(dom.tabLeaderboard, () => setModalTab('LEADERBOARD'));
+  bindBtn(dom.btnOpenCustomFromGarage, () => setModalTab('CUSTOM'));
+  bindBtn(dom.btnCustomPrevCar, () => {
+    const idx = CAR_ORDER.indexOf(selectedCarKey);
+    const prevKey = CAR_ORDER[(idx - 1 + CAR_ORDER.length) % CAR_ORDER.length];
+    selectCar(prevKey, false);
+  });
+  bindBtn(dom.btnCustomNextCar, () => {
+    const idx = CAR_ORDER.indexOf(selectedCarKey);
+    const nextKey = CAR_ORDER[(idx + 1) % CAR_ORDER.length];
+    selectCar(nextKey, false);
+  });
+  bindBtn(dom.btnResetCustom, () => resetCarBuild(selectedCarKey));
   bindBtn(dom.btnResultBoard, () => setModalTab('LEADERBOARD'));
   if (dom.btnResultSignIn) dom.btnResultSignIn.addEventListener('click', handleGoogleSignIn);
   if (dom.btnGoogleSignIn) dom.btnGoogleSignIn.addEventListener('click', handleGoogleSignIn);

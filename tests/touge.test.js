@@ -64,6 +64,14 @@ import {
   computeDamageEffects
 } from '../damage.js';
 import {
+  createDefaultCarBuild,
+  sanitizeCarBuild,
+  sanitizeCustomStore,
+  hasCustomMods,
+  getBuildSummary,
+  applyTuningToSpec
+} from '../tuning.js';
+import {
   pickTougeRival,
   createBattleState,
   createRivalState,
@@ -1241,6 +1249,103 @@ test('AI touge rival drives cleanly along the pass, detects real OBB collisions,
   assert.equal(penDefeat.won, false);
   assert.equal(penDefeat.lostDueToPenalty, true, 'crossing first but losing after penalties should flag lostDueToPenalty');
   assert.equal(penDefeat.playerAdjustedTime, 182.7);
+});
+
+test('car tuning & customization engine sanitizes builds and derives real mechanical + aero + visual changes without mutating base specs', () => {
+  const def = createDefaultCarBuild();
+  assert.equal(hasCustomMods(def), false);
+  assert.equal(getBuildSummary(def), 'Factory Stock Spec');
+
+  const clean = sanitizeCarBuild({
+    suspension: 'INVALID_COIL',
+    tires: 'FULL_SLICK',
+    transmission: 'SEQ_RACE',
+    bodykit: 'WIDEBODY',
+    wing: 'TIME_ATTACK',
+    hood: 'VENTED',
+    paint: 'CRIMSON',
+    underglow: 'CYAN'
+  });
+  assert.equal(clean.suspension, 'STOCK');
+  assert.equal(clean.tires, 'FULL_SLICK');
+  assert.equal(clean.bodykit, 'WIDEBODY');
+  assert.equal(clean.wing, 'TIME_ATTACK');
+  assert.equal(hasCustomMods(clean), true);
+  assert.ok(getBuildSummary(clean).includes('Widebody'));
+  assert.ok(getBuildSummary(clean).includes('Big Wing'));
+  assert.ok(getBuildSummary(clean).includes('Cyan Glow'));
+
+  const store = sanitizeCustomStore({ AE86: clean, '': { paint: 'CRIMSON' } });
+  assert.deepEqual(Object.keys(store), ['AE86']);
+
+  const baseAe86 = {
+    name: 'AE86 Trueno',
+    topKmh: 184,
+    stats: { speed: 52, accel: 56, grip: 66, drift: 82 },
+    maxSpeed: 750,
+    accel: 590,
+    brakePower: 720,
+    turnRate: 1.98,
+    steerRate: 5.2,
+    latGrip: 780,
+    slideGripDrop: 355,
+    hbGrip: 245,
+    driftKick: 1.85,
+    downforce: 0,
+    wetGripRetention: 0.78,
+    audioPitch: 1.0,
+    bodyColor: '#eef2f9',
+    roofColor: '#dfe6f2'
+  };
+  const baseSnapshot = JSON.stringify(baseAe86);
+
+  const timeAttack = applyTuningToSpec(baseAe86, {
+    suspension: 'TRACK_STIFF',
+    tires: 'FULL_SLICK',
+    transmission: 'SEQ_RACE',
+    bodykit: 'WIDEBODY',
+    wing: 'TIME_ATTACK',
+    hood: 'VENTED',
+    paint: 'CRIMSON',
+    underglow: 'CYAN'
+  });
+  assert.equal(JSON.stringify(baseAe86), baseSnapshot, 'applyTuningToSpec must never mutate baseSpec');
+  assert.ok(timeAttack.latGrip > baseAe86.latGrip + 150, 'track stiff + slicks + widebody should strongly raise lateral grip');
+  assert.ok(timeAttack.rollScaleMult < 0.6, 'track stiff suspension should cut body roll sharply');
+  assert.ok(timeAttack.downforce >= 300, 'widebody + big wing should add substantial downforce');
+  assert.ok(timeAttack.dragMult > 1.05, 'widebody + big wing should add realistic aero drag');
+  assert.ok(timeAttack.wetGripRetention < baseAe86.wetGripRetention, 'full slicks should trade away wet-surface retention');
+  assert.equal(timeAttack.shiftPopBoost, true, 'sequential gearbox should enable rapid-shift backfire boost');
+  assert.equal(timeAttack.bodyColor, '#dc2626');
+  assert.deepEqual(timeAttack.underglowRgb, [56, 189, 248]);
+  assert.ok(timeAttack.visualWidthAdd > 2.0, 'widebody should expand visual arch width');
+
+  const driftSpec = applyTuningToSpec(baseAe86, {
+    suspension: 'DRIFT_ANGLE',
+    tires: 'DRIFT_HARD',
+    transmission: 'CLOSE_RATIO'
+  });
+  assert.ok(driftSpec.driftKick > baseAe86.driftKick * 1.35, 'drift spec + hard tires should dramatically boost drift kick');
+  assert.ok(driftSpec.accel > baseAe86.accel, 'close-ratio gearbox should increase acceleration');
+  assert.ok(driftSpec.maxSpeed < baseAe86.maxSpeed, 'close-ratio gearbox should trade off top speed');
+  assert.ok(driftSpec.stats.drift > baseAe86.stats.drift);
+
+  const rainHighway = applyTuningToSpec(baseAe86, {
+    tires: 'WET_RAIN',
+    transmission: 'LONG_GEAR'
+  });
+  assert.ok(rainHighway.wetGripRetention > baseAe86.wetGripRetention + 0.1, 'rain tread should strongly improve wet grip retention');
+  assert.ok(rainHighway.maxSpeed > baseAe86.maxSpeed + 40, 'long-ratio gearbox should increase top speed');
+  assert.ok(rainHighway.topKmh > baseAe86.topKmh);
+
+  const bikeSpec = applyTuningToSpec({ ...baseAe86, isBike: true, downforce: 120 }, {
+    bodykit: 'GT_AERO',
+    wing: 'GT_CARBON',
+    underglow: 'VIOLET'
+  });
+  assert.equal(bikeSpec.visualWidthAdd, 0, 'bikes must not gain 4-wheel widebody visual width');
+  assert.ok(bikeSpec.downforce < 200, 'bikes should not inherit 4-wheel GT bodykit downforce');
+  assert.deepEqual(bikeSpec.underglowRgb, [168, 85, 247], 'bikes should still receive custom underglow');
 });
 
 
