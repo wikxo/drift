@@ -10,7 +10,8 @@ import {
   formatDailyDateLabel,
   TougeAudio,
   TrackBuilder,
-  getCourse
+  getCourse,
+  buildRivalBattleCourse
 } from './track.js';
 import {
   LEGACY_LEADERBOARD_KEY,
@@ -65,11 +66,22 @@ import {
   stepCarStatusThermals,
   computeDamageEffects
 } from './damage.js';
+import {
+  RIVAL_RECORDS_STORAGE_KEY,
+  pickTougeRival,
+  createBattleState,
+  createRivalState,
+  stepRivalAI,
+  applyCarToCarCollision,
+  stepBattleTimers,
+  evaluateBattleOutcome
+} from './rival.js';
 
 const FIXED_DT = 1 / 120;
 const GHOST_STRIDE = 2; // 60Hz ghost frames
 const REPLAY_STRIDE = 4; // 30Hz instant replay frames
 const MODE_TA = 'TIME_ATTACK';
+const MODE_BATTLE = 'RIVAL_BATTLE';
 const MODE_DAILY = 'DAILY';
 const MODE_UNLIM = 'UNLIMITED';
 const MULT_THRESHOLDS = [0, 500, 1450, 2900, 4900];
@@ -332,6 +344,8 @@ function getCarGhostStorageKey(courseId, carKey) {
     carStatusTemp: $('carStatusTemp'), carStatusGrip: $('carStatusGrip'), carStatusAlert: $('carStatusAlert'),
     fireWarningBanner: $('fireWarningBanner'), fireWarningTitle: $('fireWarningTitle'),
     fireWarningTimer: $('fireWarningTimer'), fireWarningSub: $('fireWarningSub'), fireWarningFill: $('fireWarningFill'),
+    penaltyBanner: $('penaltyBanner'), penaltyBannerTitle: $('penaltyBannerTitle'),
+    penaltyBannerAmt: $('penaltyBannerAmt'), penaltyBannerSub: $('penaltyBannerSub'), penaltyBannerFill: $('penaltyBannerFill'),
     gearVal: $('gearVal'), speedVal: $('speedVal'),
     overlay: $('overlay'), ovKicker: $('ovKicker'), ovTitle: $('ovTitle'), ovDesc: $('ovDesc'),
     resultBanner: $('resultBanner'), resHeadline: $('resHeadline'), resDetails: $('resDetails'),
@@ -340,6 +354,11 @@ function getCarGhostStorageKey(courseId, carKey) {
     tabSetup: $('tabSetup'), tabLeaderboard: $('tabLeaderboard'), lbTabBadge: $('lbTabBadge'),
     panelSetup: $('panelSetup'), panelLeaderboard: $('panelLeaderboard'),
     cardTimeAttack: $('cardTimeAttack'), taCardTag: $('taCardTag'),
+    cardBattle: $('cardBattle'), battleCardTag: $('battleCardTag'),
+    ovBattleWins: $('ovBattleWins'), ovBattleBest: $('ovBattleBest'),
+    battleBanner: $('battleBanner'), battleBannerPass: $('battleBannerPass'),
+    battleBannerMeta: $('battleBannerMeta'), battleBannerRival: $('battleBannerRival'),
+    btnRerollBattle: $('btnRerollBattle'),
     cardDaily: $('cardDaily'), dailyCardTag: $('dailyCardTag'), dailyCardBody: $('dailyCardBody'),
     ovDailyCarBestLbl: $('ovDailyCarBestLbl'), ovDailyBestTime: $('ovDailyBestTime'), ovDailyCountdown: $('ovDailyCountdown'),
     dailyBanner: $('dailyBanner'), dailyBannerDate: $('dailyBannerDate'), dailyBannerTitle: $('dailyBannerTitle'),
@@ -450,15 +469,30 @@ function getCarGhostStorageKey(courseId, carKey) {
   const lbReplayCache = {};
   const replayUploadInFlight = {};
   let lastUnlimPhaseId = 'DUSK';
+  let battleSeed = Math.floor(Date.now() % 1000000000);
+  let battleCourse = null;
+  let battleRivalProfile = null;
+  let rivalState = null;
+  let battleState = null;
+  let battleRecords = (() => {
+    const raw = loadStorage(RIVAL_RECORDS_STORAGE_KEY, null);
+    return {
+      wins: Number(raw && raw.wins) || 0,
+      races: Number(raw && raw.races) || 0,
+      cleanWins: Number(raw && raw.cleanWins) || 0,
+      bestTime: raw && Number.isFinite(raw.bestTime) ? raw.bestTime : null
+    };
+  })();
   let replayRec = [];
   let replayData = null;
   let frameCounter = 0;
   const perfMonitor = { emaMs: 16.6, slowFrames: 0 };
   const hudCache = {
-    primary: '', tertiary: '', deltaShow: '', deltaLabel: '', deltaText: '', deltaCls: '',
+    primary: '', secondary: '', tertiary: '', deltaShow: '', deltaLabel: '', deltaText: '', deltaCls: '',
     atmo: '', atmoPhase: '', weatherHud: '', driftPts: '', mult: '', driftLbl: '',
     multPct: -1, comboPct: -1, speed: -1, gear: '', litCount: -1,
     rkMask: -1, rkTelem: '',
+    penCls: '', penTitle: '', penAmt: '', penSub: '',
     csDf: '', csDfCls: '', csTemp: '', csTempCls: '', csGrip: '', csAlert: '', csAlertCls: '', csCardCls: ''
   };
   const replayState = {
@@ -1200,7 +1234,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.lbCarFilters.innerHTML = '';
       const filterOpts = [
         { key: 'ALL', label: 'All Tiers' },
-        ...CAR_TIERS.map((t) => ({ key: t.id, label: t.name }))
+        ...[...CAR_TIERS].reverse().map((t) => ({ key: t.id, label: t.name }))
       ];
       for (const opt of filterOpts) {
         const chip = document.createElement('button');
@@ -1465,12 +1499,30 @@ function getCarGhostStorageKey(courseId, carKey) {
     openReplay();
   }
 
+  function ensureBattleStage(forceReroll = false) {
+    if (forceReroll) {
+      battleSeed = ((battleSeed + 104729 + Math.floor(Math.random() * 99991)) >>> 0) || 1;
+    }
+    const spec = CAR_PRESETS[selectedCarKey] || CAR_PRESETS.AE86;
+    if (!battleCourse || forceReroll || battleCourse._carKey !== selectedCarKey) {
+      battleCourse = buildRivalBattleCourse(battleSeed, {
+        targetSeconds: 180,
+        carMaxSpeed: spec.maxSpeed
+      });
+      battleCourse._carKey = selectedCarKey;
+      battleRivalProfile = pickTougeRival(selectedCarKey, battleSeed);
+    }
+    return battleCourse;
+  }
+
   function refreshSetupUI() {
     const spec = CAR_PRESETS[selectedCarKey];
     const courseLabel = formatCourseLabel(activeCourse.name);
     const isTA = gameMode === MODE_TA;
+    const isBattle = gameMode === MODE_BATTLE;
     const isDaily = gameMode === MODE_DAILY;
     const isTimed = isTimedMode();
+    const supportsManualWeather = gameMode !== MODE_UNLIM;
     const atmo = getActiveAtmosphere();
 
     activeGarageTierId = spec.tier || activeGarageTierId;
@@ -1480,7 +1532,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       const btn = dom[`btnTrack${cKey}`];
       if (btn) btn.classList.toggle('active', isTA && selectedCourseKey === cKey);
     }
-    if (dom.courseSelectBlock) dom.courseSelectBlock.classList.toggle('dimmed', !isTA);
+    if (dom.courseSelectBlock) {
+      dom.courseSelectBlock.classList.toggle('dimmed', !isTA);
+      dom.courseSelectBlock.classList.toggle('hidden', isBattle);
+    }
 
     if (dom.dailyBanner) {
       dom.dailyBanner.classList.toggle('hidden', !isDaily);
@@ -1497,9 +1552,33 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
+    if (dom.battleBanner) {
+      dom.battleBanner.classList.toggle('hidden', !isBattle);
+      if (isBattle) {
+        const bc = ensureBattleStage(false);
+        const rProf = battleRivalProfile || pickTougeRival(selectedCarKey, battleSeed);
+        const rSpec = CAR_PRESETS[rProf.carKey] || CAR_PRESETS.RX7;
+        const estMin = ((bc.estimatedSeconds || 180) / 60).toFixed(1);
+        if (dom.battleBannerPass) dom.battleBannerPass.textContent = bc.name;
+        if (dom.battleBannerMeta) {
+          dom.battleBannerMeta.textContent = `~${estMin} min · ${bc.lengthKm || 11.4} km · ${bc.sectorCount || 26} Sectors · Contact Penalties On`;
+        }
+        if (dom.battleBannerRival) {
+          dom.battleBannerRival.textContent = '';
+          const prefix = document.createTextNode('Rival: ');
+          const nameEl = document.createElement('strong');
+          nameEl.textContent = rProf.name;
+          const suffix = document.createTextNode(` · ${rSpec.name} (${rProf.team}) · Side-by-Side Launch`);
+          dom.battleBannerRival.append(prefix, nameEl, suffix);
+        }
+      }
+    }
+
     if (dom.btnTrackHud) {
-      dom.btnTrackHud.style.display = isTimed ? 'inline-block' : 'none';
-      dom.btnTrackHud.textContent = isDaily ? `Daily · ${courseLabel}` : courseLabel;
+      dom.btnTrackHud.style.display = (isTimed || isBattle) ? 'inline-block' : 'none';
+      dom.btnTrackHud.textContent = isBattle
+        ? `New Pass`
+        : (isDaily ? `Daily · ${courseLabel}` : courseLabel);
     }
 
     if (dom.btnCarHud) {
@@ -1511,10 +1590,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       dom.btnCarHud.classList.toggle('bike-on', !!spec.isBike);
     }
 
-    if (dom.surfaceGroup) dom.surfaceGroup.classList.toggle('dimmed', !isTimed);
-    if (dom.surfaceLabelHint) dom.surfaceLabelHint.textContent = isTimed ? 'Key T' : 'Dynamic Cycle';
-    if (dom.btnWeatherDry) dom.btnWeatherDry.classList.toggle('active', isTimed && !isRain);
-    if (dom.btnWeatherRain) dom.btnWeatherRain.classList.toggle('active-rain', isTimed && isRain);
+    if (dom.surfaceGroup) dom.surfaceGroup.classList.toggle('dimmed', !supportsManualWeather);
+    if (dom.surfaceLabelHint) dom.surfaceLabelHint.textContent = supportsManualWeather ? 'Key T' : 'Dynamic Cycle';
+    if (dom.btnWeatherDry) dom.btnWeatherDry.classList.toggle('active', supportsManualWeather && !isRain);
+    if (dom.btnWeatherRain) dom.btnWeatherRain.classList.toggle('active-rain', supportsManualWeather && isRain);
     if (dom.btnWeatherHud) {
       dom.btnWeatherHud.textContent = atmo.label;
       dom.btnWeatherHud.classList.toggle('rain-on', atmo.rainIntensity > 0.2 || atmo.surfaceWetness > 0.35);
@@ -1525,7 +1604,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (!paceNotesEnabled && dom.paceNote) dom.paceNote.classList.remove('visible', 'danger');
 
     if (dom.ghostGroup) dom.ghostGroup.classList.toggle('dimmed', !isTimed);
-    if (dom.ghostLabelHint) dom.ghostLabelHint.textContent = isDaily ? 'Daily Map' : 'Time-Attack';
+    if (dom.ghostLabelHint) dom.ghostLabelHint.textContent = isBattle ? '1v1 AI' : (isDaily ? 'Daily Map' : 'Time-Attack');
     if (dom.btnGhostPB) {
       dom.btnGhostPB.classList.toggle('active-pb', ghostPrefs.pb);
       dom.btnGhostPB.setAttribute('aria-pressed', String(ghostPrefs.pb));
@@ -1651,7 +1730,11 @@ function getCarGhostStorageKey(courseId, carKey) {
       debrisParticles = [];
     }
 
-    if (changed && isTimedMode() && runStarted && !runFinished && !runCrashed) {
+    if (changed && gameMode === MODE_BATTLE) {
+      ensureBattleStage(false);
+      dom.resultBanner.classList.remove('visible', 'crash');
+      resetRun();
+    } else if (changed && isTimedMode() && runStarted && !runFinished && !runCrashed) {
       dom.resultBanner.classList.remove('visible', 'crash');
       resetRun();
     } else {
@@ -1724,11 +1807,22 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.ovHighScore.textContent = unlimRecords.highScore.toLocaleString();
     dom.ovMaxSectors.textContent = unlimRecords.maxSectors;
 
+    const previewRival = battleRivalProfile || pickTougeRival(selectedCarKey, battleSeed);
+    const previewRivalCar = CAR_PRESETS[previewRival.carKey] || CAR_PRESETS.RX7;
+    if (dom.battleCardTag) dom.battleCardTag.textContent = `~3 Min · vs ${previewRival.name} (${previewRivalCar.short})`;
+    if (dom.ovBattleWins) dom.ovBattleWins.textContent = String(battleRecords.wins || 0);
+    if (dom.ovBattleBest) dom.ovBattleBest.textContent = formatTime(battleRecords.bestTime);
+
     const isTA = gameMode === MODE_TA;
+    const isBattle = gameMode === MODE_BATTLE;
     const isDaily = gameMode === MODE_DAILY;
     const isUnlim = gameMode === MODE_UNLIM;
     dom.cardTimeAttack.classList.toggle('selected-ta', isTA);
     dom.cardTimeAttack.setAttribute('aria-pressed', String(isTA));
+    if (dom.cardBattle) {
+      dom.cardBattle.classList.toggle('selected-battle', isBattle);
+      dom.cardBattle.setAttribute('aria-pressed', String(isBattle));
+    }
     if (dom.cardDaily) {
       dom.cardDaily.classList.toggle('selected-daily', isDaily);
       dom.cardDaily.setAttribute('aria-pressed', String(isDaily));
@@ -1737,6 +1831,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     dom.cardUnlimited.setAttribute('aria-pressed', String(isUnlim));
     dom.btnStartRun.classList.toggle('cyan-btn', isUnlim);
     dom.btnStartRun.classList.toggle('emerald-btn', isDaily);
+    dom.btnStartRun.classList.toggle('crimson-btn', isBattle);
 
     const totalCourseEntries = String(getCourseEntries(getActiveCourseId()).length);
     if (dom.lbTabBadge) dom.lbTabBadge.textContent = totalCourseEntries;
@@ -1749,30 +1844,52 @@ function getCarGhostStorageKey(courseId, carKey) {
 
   function updateHudStaticMode() {
     const isTimed = isTimedMode();
+    const isBattle = gameMode === MODE_BATTLE;
     const isDaily = gameMode === MODE_DAILY;
+    const isUnlim = gameMode === MODE_UNLIM;
     const spec = CAR_PRESETS[selectedCarKey];
     const rec = getActiveCourseRecord();
 
-    dom.hudModeName.textContent = isDaily
-      ? `DAILY · ${activeCourse.name} · ${spec.short}`
-      : (isTimed ? `${activeCourse.name} · ${spec.short}` : `UNLIMITED · ${spec.short}`);
-    dom.hudModeName.classList.toggle('unlimited', !isTimed);
+    dom.hudModeName.textContent = isBattle
+      ? `RIVAL BATTLE · ${activeCourse.name}`
+      : (isDaily
+        ? `DAILY · ${activeCourse.name} · ${spec.short}`
+        : (isTimed ? `${activeCourse.name} · ${spec.short}` : `UNLIMITED · ${spec.short}`));
+    dom.hudModeName.classList.toggle('unlimited', isUnlim);
     dom.hudModeName.classList.toggle('daily', isDaily);
-    dom.telemetryCard.classList.toggle('unlimited-border', !isTimed);
+    dom.hudModeName.classList.toggle('battle', isBattle);
+    dom.telemetryCard.classList.toggle('unlimited-border', isUnlim);
     dom.telemetryCard.classList.toggle('daily-border', isDaily);
-    if (dom.hudAtmosphere) dom.hudAtmosphere.classList.toggle('hidden', isTimed);
+    dom.telemetryCard.classList.toggle('battle-border', isBattle);
+    if (dom.hudAtmosphere) dom.hudAtmosphere.classList.toggle('hidden', !isUnlim);
 
-    dom.lblPrimary.textContent = isTimed ? 'Run Time' : 'Sectors';
-    dom.valPrimary.className = isDaily ? 'stat-val emerald' : (isTimed ? 'stat-val highlight' : 'stat-val cyan');
-    dom.lblSecondary.textContent = isTimed ? `${spec.short} Best` : 'High Score';
-    dom.valSecondary.textContent = isTimed ? formatTime(rec.bestTime) : unlimRecords.highScore.toLocaleString();
-    dom.lblTertiary.textContent = isTimed ? 'Drift Score' : 'Score';
+    if (isBattle) {
+      dom.lblPrimary.textContent = 'Battle Time';
+      dom.valPrimary.className = 'stat-val highlight';
+      dom.lblSecondary.textContent = 'Progress';
+      dom.valSecondary.textContent = '0%';
+      dom.lblTertiary.textContent = 'Penalties';
+      dom.valTertiary.textContent = '0.0s';
+      dom.valTertiary.classList.remove('penalty-active');
+    } else {
+      dom.lblPrimary.textContent = isTimed ? 'Run Time' : 'Sectors';
+      dom.valPrimary.className = isDaily ? 'stat-val emerald' : (isTimed ? 'stat-val highlight' : 'stat-val cyan');
+      dom.lblSecondary.textContent = isTimed ? `${spec.short} Best` : 'High Score';
+      dom.valSecondary.textContent = isTimed ? formatTime(rec.bestTime) : unlimRecords.highScore.toLocaleString();
+      dom.lblTertiary.textContent = isTimed ? 'Drift Score' : 'Score';
+      dom.valTertiary.classList.remove('penalty-active');
+    }
 
     const hasPB = ghostPrefs.pb && Boolean(rec.ghost && rec.ghost.length > 0);
     const hasWR = ghostPrefs.wr && Boolean(rec.wrGhost && rec.wrGhost.frames && rec.wrGhost.frames.length > 0);
     const ghostStatus = (hasWR && hasPB) ? 'WR + PB' : (hasWR ? 'WR Ghost' : (hasPB ? 'PB Ghost' : 'No Ghost'));
-    dom.minimapTitle.textContent = isDaily ? `DAILY · ${activeCourse.name}` : (isTimed ? activeCourse.name : 'Touge Radar');
-    dom.minimapSub.textContent = isTimed ? ghostStatus : 'Ahead 3x';
+    const rProf = battleRivalProfile || pickTougeRival(selectedCarKey, battleSeed);
+    dom.minimapTitle.textContent = isBattle
+      ? activeCourse.name
+      : (isDaily ? `DAILY · ${activeCourse.name}` : (isTimed ? activeCourse.name : 'Touge Radar'));
+    dom.minimapSub.textContent = isBattle
+      ? `vs ${rProf.name}`
+      : (isTimed ? ghostStatus : 'Ahead 3x');
     refreshOverlayRecords();
   }
 
@@ -1792,13 +1909,20 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
     if (announceBanner && !runStarted) {
       const isTimed = isTimedMode();
-      const subText = isTimed
-        ? `${CAR_PRESETS[selectedCarKey].name} · ${isRain ? 'Rain' : 'Dry'}`
-        : `${CAR_PRESETS[selectedCarKey].name} · Dynamic Weather`;
-      const bannerTitle = gameMode === MODE_DAILY
-        ? `Daily · ${activeCourse.name}`
-        : (gameMode === MODE_TA ? `${activeCourse.name} · Time-Attack` : 'Unlimited Sudden-Death');
-      showBannerToast(bannerTitle, subText, 1700);
+      const isBattle = gameMode === MODE_BATTLE;
+      const rProf = battleRivalProfile || pickTougeRival(selectedCarKey, battleSeed);
+      const rCar = CAR_PRESETS[rProf.carKey] || CAR_PRESETS.RX7;
+      const subText = isBattle
+        ? `vs ${rProf.name} (${rCar.short})`
+        : (isTimed
+          ? `${CAR_PRESETS[selectedCarKey].name} · ${isRain ? 'Rain' : 'Dry'}`
+          : `${CAR_PRESETS[selectedCarKey].name} · Dynamic Weather`);
+      const bannerTitle = isBattle
+        ? `Rival Battle · ${activeCourse.name}`
+        : (gameMode === MODE_DAILY
+          ? `Daily · ${activeCourse.name}`
+          : (gameMode === MODE_TA ? `${activeCourse.name} · Time-Attack` : 'Unlimited Sudden-Death'));
+      showBannerToast(bannerTitle, subText, 1900);
     }
     ensureLoopRunning();
   }
@@ -1814,14 +1938,18 @@ function getCarGhostStorageKey(courseId, carKey) {
       lbCourseKey = selectedCourseKey;
       ensureCourseSubscription(selectedCourseKey);
       ensureWorldRecordGhost(selectedCourseKey, selectedCarKey);
+    } else if (newMode === MODE_BATTLE) {
+      ensureBattleStage(false);
     }
     dom.resultBanner.classList.remove('visible', 'crash');
     resetRun();
     if (launchImmediately) {
       launchGame(false);
-      const bannerTitle = gameMode === MODE_DAILY
-        ? `Daily Map · ${activeCourse.name}`
-        : (gameMode === MODE_TA ? `Time-Attack · ${activeCourse.name}` : 'Unlimited Sudden-Death');
+      const bannerTitle = gameMode === MODE_BATTLE
+        ? `Rival Battle · ${activeCourse.name}`
+        : (gameMode === MODE_DAILY
+          ? `Daily Map · ${activeCourse.name}`
+          : (gameMode === MODE_TA ? `Time-Attack · ${activeCourse.name}` : 'Unlimited Sudden-Death'));
       showBannerToast(bannerTitle, 'Hold Gas to Launch', 1800);
     }
   }
@@ -2096,6 +2224,62 @@ function getCarGhostStorageKey(courseId, carKey) {
     postOnlineRun(runPayload, ghostSnapshot, replaySnapshot);
   }
 
+  function completeRivalBattle(exactTime) {
+    runFinished = true;
+    recordReplaySample();
+    snapshotReplayData(false);
+
+    const rName = rivalState ? rivalState.name : 'RIVAL';
+    const outcome = evaluateBattleOutcome({
+      playerTime: exactTime,
+      penaltySeconds: battleState ? battleState.penaltySeconds : 0,
+      rivalFinished: Boolean(rivalState && rivalState.finished),
+      rivalFinishTime: rivalState ? rivalState.finishTime : null,
+      rivalS: rivalState ? rivalState.s : 0,
+      finishS: activeCourse.finishS,
+      rivalSpeed: rivalState ? Math.max(280, rivalState.speed) : 520
+    });
+
+    battleRecords.races = (battleRecords.races || 0) + 1;
+    if (outcome.won) {
+      battleRecords.wins = (battleRecords.wins || 0) + 1;
+      if (outcome.cleanRun) battleRecords.cleanWins = (battleRecords.cleanWins || 0) + 1;
+      if (battleRecords.bestTime === null || outcome.playerAdjustedTime < battleRecords.bestTime) {
+        battleRecords.bestTime = outcome.playerAdjustedTime;
+      }
+    }
+    saveStorage(RIVAL_RECORDS_STORAGE_KEY, battleRecords);
+
+    if (dom.penaltyBanner) dom.penaltyBanner.className = 'penalty-banner';
+    dom.resultBanner.className = outcome.won ? 'result-banner visible' : 'result-banner crash visible';
+    if (dom.btnResultBoard) dom.btnResultBoard.style.display = 'none';
+    if (dom.btnResultSignIn) dom.btnResultSignIn.classList.add('hidden');
+
+    if (outcome.won) {
+      dom.resHeadline.textContent = outcome.cleanRun
+        ? `Victory — ${rName} Defeated (Clean Run)`
+        : `Victory — ${rName} Defeated on ${activeCourse.name}`;
+    } else if (outcome.lostDueToPenalty) {
+      dom.resHeadline.textContent = `Defeat by Contact Penalties (+${outcome.penaltySeconds.toFixed(1)}s)`;
+    } else {
+      dom.resHeadline.textContent = `Defeat — ${rName} Took ${activeCourse.name}`;
+    }
+
+    const marginAbs = Math.abs(outcome.marginSec).toFixed(2);
+    const marginStr = outcome.won ? `Won by ${marginAbs}s` : `Lost by ${marginAbs}s`;
+    const penStr = outcome.penaltySeconds > 0
+      ? `Penalties +${outcome.penaltySeconds.toFixed(1)}s (${battleState ? battleState.penaltyCount : 0}x)`
+      : 'Clean Race (0.0s Pen)';
+    dom.resDetails.textContent = `Raw ${formatTime(outcome.playerRawTime)} · ${penStr} · Final ${formatTime(outcome.playerAdjustedTime)} vs ${rName} ${formatTime(outcome.rivalTime)} · ${marginStr}`;
+
+    updateHudStaticMode();
+    openPauseMenu(
+      'Rival Battle Complete',
+      outcome.won ? 'VICTORY' : (outcome.lostDueToPenalty ? 'PENALTY DEFEAT' : 'DEFEAT'),
+      'SETUP'
+    );
+  }
+
   function triggerUnlimitedCrash() {
     runCrashed = true;
     recordReplaySample();
@@ -2227,7 +2411,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     if (gameMode === MODE_DAILY) {
       dailyCourseId = getDailyCourseId();
     }
-    const initialRain = (isTimedMode() && isRain) ? 1 : 0;
+    const initialRain = (gameMode !== MODE_UNLIM && isRain) ? 1 : 0;
     weatherState = {
       rainLevel: initialRain,
       surfaceWetness: initialRain,
@@ -2244,12 +2428,29 @@ function getCarGhostStorageKey(courseId, carKey) {
     replayRec = [];
     replayData = null;
     if (dom.btnWatchReplay) dom.btnWatchReplay.classList.add('hidden');
+    if (dom.penaltyBanner) dom.penaltyBanner.className = 'penalty-banner';
+    hudCache.penCls = '';
 
+    let spawnLatOffset = 0;
     if (isTimedMode()) {
       activeCourse = getCourse(getActiveCourseId());
       activeNodes = activeCourse.nodes;
       car.nearestArrayIdx = activeCourse.startNodeIdx;
+      rivalState = null;
+      battleState = null;
+    } else if (gameMode === MODE_BATTLE) {
+      activeCourse = ensureBattleStage(false);
+      activeNodes = activeCourse.nodes;
+      car.nearestArrayIdx = activeCourse.startNodeIdx;
+      const rProf = battleRivalProfile || pickTougeRival(selectedCarKey, battleSeed);
+      const rSpec = CAR_PRESETS[rProf.carKey] || CAR_PRESETS.RX7;
+      battleState = createBattleState(rProf);
+      rivalState = createRivalState(activeCourse, rProf, rSpec);
+      // Player starts on the right lane (+34) cleanly alongside rival on left lane (-34)
+      spawnLatOffset = 34;
     } else {
+      rivalState = null;
+      battleState = null;
       const extraRearNodes = 18;
       unlimBuilder.reset(116, extraRearNodes * NODE_STEP, -extraRearNodes * NODE_STEP);
       unlimNextSectorId = 1;
@@ -2264,8 +2465,10 @@ function getCarGhostStorageKey(courseId, carKey) {
     }
 
     const spawn = activeNodes[car.nearestArrayIdx];
-    car.x = car.prevX = spawn.x;
-    car.y = car.prevY = spawn.y;
+    const spawnNx = -Math.sin(spawn.angle);
+    const spawnNy = Math.cos(spawn.angle);
+    car.x = car.prevX = spawn.x + spawnNx * spawnLatOffset;
+    car.y = car.prevY = spawn.y + spawnNy * spawnLatOffset;
     car.angle = car.prevAngle = spawn.angle;
     car.vx = car.vy = car.angVel = car.steer = 0;
     car.bodyRoll = car.prevBodyRoll = 0;
@@ -2274,7 +2477,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     car.isDrifting = car.braking = car.handbraking = car.inGutter = false;
     car.rotorGlow = 0; car.rpmNorm = 0.18;
     car.gear = car.prevGear = 1; car.prevThrottle = 0;
-    car.s = car.prevS = spawn.s; car.latOffset = 0;
+    car.s = car.prevS = spawn.s; car.latOffset = spawnLatOffset;
     car.prevRearL = car.prevRearR = null;
     car.wallCooldown = car.wallTapCooldown = car.wallFlashTimer = 0;
     car.backfireCooldown = car.flutterCooldown = car.gutterPopupCooldown = 0;
@@ -2585,6 +2788,13 @@ function getCarGhostStorageKey(courseId, carKey) {
       : computeDamageEffects(null, spec);
     lastDamageFx = damageFx;
 
+    if (gameMode === MODE_BATTLE && battleState) {
+      stepBattleTimers(battleState, dt);
+    }
+    const penaltyPowerCap = (gameMode === MODE_BATTLE && battleState && battleState.slowdownTimer > 0)
+      ? battleState.slowdownCap
+      : 1.0;
+
     let nfx, nfy, nrx, nry, vForward, vLat;
 
     if (spec.isBike) {
@@ -2652,7 +2862,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (throttleInput > 0) {
         const leanPowerCut = 1.0 - Math.pow(Math.abs(leanNorm), 2) * 0.12;
         const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * 0.36;
-        accelF += spec.accel * damageFx.powerMult * powerCurve * leanPowerCut * (car.inGutter ? 1.05 : 1.0);
+        accelF += spec.accel * damageFx.powerMult * penaltyPowerCap * powerCurve * leanPowerCut * (car.inGutter ? 1.05 : 1.0);
       }
       if (brakeInput > 0) {
         const wetBrakeScale = 1 - wetness * 0.05;
@@ -2672,6 +2882,10 @@ function getCarGhostStorageKey(courseId, carKey) {
 
       const tuckDrag = ((Math.abs(car.leanAngle) < 0.25 && throttleInput > 0) ? 0.00021 : 0.00027) * damageFx.dragMult;
       const drag = vForward * (0.26 * (0.8 + 0.2 * damageFx.dragMult)) + vForward * Math.abs(vForward) * tuckDrag;
+      const penSpeedCap = penaltyPowerCap < 1.0 ? maxSpeed * (0.58 + 0.42 * penaltyPowerCap) : (maxSpeed + 45);
+      if (penaltyPowerCap < 1.0 && vForward > penSpeedCap) {
+        accelF -= Math.min(480, (vForward - penSpeedCap) * 3.2);
+      }
       vForward = Math.max(-160, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
 
       const maxLatStep = latGrip * dt;
@@ -2755,7 +2969,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       if (throttleInput > 0) {
         const powerCurve = 1.0 - Math.max(0, vForward / maxSpeed) * (spec.isF1 ? 0.42 : (spec.isHyper ? 0.46 : (spec.isGT3 ? 0.51 : 0.56)));
         const rallyWetBoost = spec.isRally ? (1.0 + 0.05 * wetness) : 1.0;
-        accelF += spec.accel * damageFx.powerMult * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0) * rallyWetBoost;
+        accelF += spec.accel * damageFx.powerMult * penaltyPowerCap * powerCurve * (absPreSlip > 0.16 ? 1.15 : 1.0) * (car.inGutter ? 1.08 : 1.0) * rallyWetBoost;
       }
       if (brakeInput > 0) {
         const wetBrakeScale = 1 - wetness * (spec.isRally ? 0.03 : 0.07);
@@ -2777,6 +2991,10 @@ function getCarGhostStorageKey(courseId, carKey) {
       const aeroDragK = baseAeroDragK * damageFx.dragMult;
       const rollDragK = 0.30 * (0.78 + 0.22 * damageFx.dragMult);
       const drag = vForward * rollDragK + vForward * Math.abs(vForward) * aeroDragK;
+      const penSpeedCap = penaltyPowerCap < 1.0 ? maxSpeed * (0.58 + 0.42 * penaltyPowerCap) : (maxSpeed + 45);
+      if (penaltyPowerCap < 1.0 && vForward > penSpeedCap) {
+        accelF -= Math.min(480, (vForward - penSpeedCap) * 3.2);
+      }
       vForward = Math.max(-210, Math.min(maxSpeed + 45, vForward + (accelF - drag) * dt));
 
       const slipNow = Math.hypot(vForward, vLat) > 25 ? Math.atan2(vLat, Math.abs(vForward) + 12) : 0;
@@ -2881,7 +3099,7 @@ function getCarGhostStorageKey(courseId, carKey) {
     car.s = proj.s;
     car.latOffset = proj.latOffset;
 
-    const startIdxRef = isTimedMode() ? activeCourse.startNodeIdx : 28;
+    const startIdxRef = (isTimedMode() || gameMode === MODE_BATTLE) ? activeCourse.startNodeIdx : 28;
     if (clampStartBarricadePos(car, activeNodes, startIdxRef, spec.halfWid)) {
       proj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
       car.nearestArrayIdx = proj.arrayIdx;
@@ -2889,7 +3107,7 @@ function getCarGhostStorageKey(courseId, carKey) {
       car.latOffset = proj.latOffset;
     }
 
-    const courseHasGutters = gameMode === MODE_UNLIM || activeCourse.hasGutters;
+    const courseHasGutters = gameMode === MODE_UNLIM || gameMode === MODE_BATTLE || activeCourse.hasGutters;
     const wasInGutter = car.inGutter;
     if (courseHasGutters && Math.abs(proj.kappa) > GUTTER_KAPPA_MIN && car.speed > 130) {
       const innerDist = proj.latOffset * (proj.kappa > 0 ? 1 : -1);
@@ -3070,6 +3288,80 @@ function getCarGhostStorageKey(courseId, carKey) {
       }
     }
 
+    // AI Touge Rival Driver + Exact 2D SAT Car-to-Car OBB Hitbox & Contact Penalties
+    if (gameMode === MODE_BATTLE && rivalState && battleState) {
+      const rivalSpec = CAR_PRESETS[rivalState.carKey] || CAR_PRESETS.RX7;
+      if (runStarted) {
+        stepRivalAI(rivalState, activeCourse, car, rivalSpec, dt, { wetness, runTime });
+
+        // Subtle tire smoke when AI rival drifts through mountain hairpins
+        const smokeCap = gfxQuality === 'LOW' ? 45 : 140;
+        if (rivalState.isDrifting && tickCount % (gfxQuality === 'LOW' ? 14 : 7) === 0 && smokeParticles.length < smokeCap) {
+          const rfx = Math.cos(rivalState.angle), rfy = Math.sin(rivalState.angle);
+          smokeParticles.push({
+            x: rivalState.x - rfx * 16 + (Math.random() - 0.5) * 6,
+            y: rivalState.y - rfy * 16 + (Math.random() - 0.5) * 6,
+            vx: -rivalState.vx * 0.08 + (Math.random() - 0.5) * 22,
+            vy: -rivalState.vy * 0.08 + (Math.random() - 0.5) * 22,
+            r: 4 + Math.random() * 2.5, grow: 16,
+            alpha: 0.24, life: 0.42, maxLife: 0.56, wet: wetness
+          });
+        }
+
+        if (rivalState.finished && !battleState.rivalFinished) {
+          battleState.rivalFinished = true;
+          battleState.rivalFinishTime = rivalState.finishTime;
+          showBannerToast(`${rivalState.name} CROSSED FINISH`, 'PUSH TO THE LINE!', 1800);
+        }
+      }
+
+      const colRes = applyCarToCarCollision(car, spec, rivalState, rivalSpec, battleState);
+      if (colRes.collided) {
+        const hit = colRes.hit;
+        spawnSparks(hit.contactX, hit.contactY, -hit.mtvX, -hit.mtvY, colRes.severity === 'heavy' ? 18 : 10);
+        audio.playCrash(Math.min(1, Math.max(0.28, hit.relSpeed / 260)));
+        cam.shake = Math.max(cam.shake, Math.min(11, 3.2 + hit.relSpeed / 36));
+
+        // Re-project player smoothly after OBB separation
+        const sepProj = findClosestTrackProjection(car.x, car.y, car.nearestArrayIdx);
+        car.nearestArrayIdx = sepProj.arrayIdx;
+        car.s = sepProj.s;
+        car.latOffset = sepProj.latOffset;
+
+        // Feed localized car-to-car impact into Assetto Corsa / BeamNG damage model
+        if (damageEnabled && hit.relSpeed > 45) {
+          const dmgRes = applyImpactDamage(carStatus, {
+            localX: hit.playerLocalX,
+            localY: hit.playerLocalY,
+            vNorm: hit.relSpeed * 0.92,
+            halfLen: spec.halfLen,
+            halfWid: spec.halfWid,
+            impactSpeedKmh: Math.max(car.speed, hit.relSpeed) * 0.245
+          }, spec);
+          if (dmgRes.detachedParts && dmgRes.detachedParts.length > 0) {
+            spawnCarDebris(hit.contactX, hit.contactY, -hit.mtvX, -hit.mtvY, dmgRes.detachedParts, spec);
+          }
+          if (dmgRes.ignitedFire) {
+            const bayDist = getEngineBayOffset(spec);
+            spawnCarFireParticles(car.x + nfx * bayDist, car.y + nfy * bayDist, nfx, nfy, 1.0, true);
+            audio.playBackfire();
+            addPopup(car.x, car.y - 26, 'ENGINE FIRE!', '#ff4d6d');
+          }
+        }
+
+        if (colRes.penalized) {
+          failActiveDrift('CONTACT PENALTY!');
+          const pColor = colRes.severity === 'heavy' ? '#ff2e55' : '#ff9e2c';
+          addPopup(car.x, car.y - 50, colRes.label, pColor);
+          showBannerToast(
+            colRes.severity === 'heavy' ? 'HEAVY RIVAL CONTACT' : 'RIVAL CONTACT PENALTY',
+            `+${colRes.penaltyAdded.toFixed(1)}s TIME · POWER CUT`,
+            1600
+          );
+        }
+      }
+    }
+
     // Drift Detection, Skid Marks & Tire Smoke
     const absSlipNow = Math.abs(car.slipAngle);
     const driftingNow = spec.isBike
@@ -3160,6 +3452,14 @@ function getCarGhostStorageKey(courseId, carKey) {
           const exactTime = ((tickCount - 1) + frac) * FIXED_DT;
           bankActiveDrift();
           completeTimeAttackRun(exactTime);
+          return;
+        }
+      } else if (gameMode === MODE_BATTLE) {
+        if (car.s >= activeCourse.finishS && car.prevS < activeCourse.finishS) {
+          const frac = (activeCourse.finishS - car.prevS) / Math.max(0.001, car.s - car.prevS);
+          const exactTime = ((tickCount - 1) + frac) * FIXED_DT;
+          bankActiveDrift();
+          completeRivalBattle(exactTime);
           return;
         }
       } else {
@@ -3343,13 +3643,14 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.strokeStyle = '#7e92ad'; ctx.lineWidth = 1.5;
     ctx.strokeRect(-postX, -5, postX * 2, 10);
 
-    const signW = isFinish ? 168 : 210, signH = 28;
+    const signW = isFinish ? 176 : 224, signH = 28;
     const isGP = isTimedMode(modeVal) && courseObj.category === 'GP';
     const isDailyGate = modeVal === MODE_DAILY;
-    ctx.fillStyle = isFinish ? '#101826' : (isDailyGate ? '#0b4436' : (isGP ? '#172238' : '#0f5c3a'));
+    const isBattleGate = modeVal === MODE_BATTLE;
+    ctx.fillStyle = isFinish ? '#101826' : (isBattleGate ? '#4c141c' : (isDailyGate ? '#0b4436' : (isGP ? '#172238' : '#0f5c3a')));
     ctx.beginPath(); ctx.roundRect(-signW * 0.5, -signH * 0.5, signW, signH, 4); ctx.fill();
 
-    ctx.strokeStyle = isFinish ? '#00f0ff' : (isDailyGate ? '#34d399' : (isGP ? '#37e37b' : '#eef5ff'));
+    ctx.strokeStyle = isFinish ? '#00f0ff' : (isBattleGate ? '#f87171' : (isDailyGate ? '#34d399' : (isGP ? '#37e37b' : '#eef5ff')));
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(-signW * 0.5 + 2.5, -signH * 0.5 + 2.5, signW - 5, signH - 5, 2.5); ctx.stroke();
 
@@ -3358,7 +3659,9 @@ function getCarGhostStorageKey(courseId, carKey) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const label = isFinish
       ? `FINISH · ${courseObj.name}`
-      : (isDailyGate ? `DAILY · ${courseObj.name}` : (modeVal === MODE_TA ? courseObj.name : 'TOUGE SHUFFLE'));
+      : (isBattleGate
+        ? `RIVAL BATTLE · ${courseObj.name}`
+        : (isDailyGate ? `DAILY · ${courseObj.name}` : (modeVal === MODE_TA ? courseObj.name : 'TOUGE SHUFFLE')));
     ctx.fillText(label, 0, 0.5);
     ctx.restore();
   }
@@ -4622,6 +4925,50 @@ function getCarGhostStorageKey(courseId, carKey) {
       ctx.restore();
     }
 
+    // AI Touge Rival Vehicle (with real OBB hitbox + floating callsign tag)
+    let rivalScreenInfo = null;
+    if (mode === MODE_BATTLE && rivalState && !isReplay) {
+      const rAlpha = (overlayOpen || runFinished || runCrashed || !runStarted) ? 0 : alpha;
+      const rX = rivalState.prevX + (rivalState.x - rivalState.prevX) * rAlpha;
+      const rY = rivalState.prevY + (rivalState.y - rivalState.prevY) * rAlpha;
+      const rAng = lerpAngle(rivalState.prevAngle, rivalState.angle, rAlpha);
+      const rRoll = rivalState.prevBodyRoll + (rivalState.bodyRoll - rivalState.prevBodyRoll) * rAlpha;
+      const rLean = rivalState.prevLean + (rivalState.leanAngle - rivalState.prevLean) * rAlpha;
+      const rWheelie = rivalState.prevWheelie + (rivalState.wheelie - rivalState.prevWheelie) * rAlpha;
+      drawCarSprite(
+        rX, rY, rAng, rRoll, rivalState.braking, false,
+        rivalState.rotorGlow, rLean, rWheelie, rivalState.carKey,
+        atmo.headlightIntensity, rainLevel, refTick, null
+      );
+
+      // Subtle floating callsign tag above the rival vehicle
+      const rSpec = CAR_PRESETS[rivalState.carKey] || CAR_PRESETS.RX7;
+      ctx.save();
+      ctx.translate(rX, rY - 26);
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tagTxt = `${rivalState.name} · ${rSpec.short}`;
+      const tagW = ctx.measureText(tagTxt).width + 10;
+      ctx.fillStyle = 'rgba(11, 15, 23, 0.82)';
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-tagW * 0.5, -9, tagW, 18, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText(tagTxt, 0, 0.5);
+      ctx.restore();
+
+      rivalScreenInfo = {
+        sx: w * 0.5 + (rX - interpCamX) * interpZoom,
+        sy: h * 0.5 + (rY - interpCamY) * interpZoom,
+        gapM: Math.round((car.s - rivalState.s) / 14),
+        name: rivalState.name
+      };
+    }
+
     // Player Car (with live visual aero/fender/wheel damage & fire glow)
     drawCarSprite(
       interpX, interpY, interpAngle, interpRoll, isBrakingNow, false,
@@ -4758,6 +5105,54 @@ function getCarGhostStorageKey(courseId, carKey) {
         ctx.restore();
       }
     }
+
+    // Off-screen Rival Directional Indicator (Rival Battle only)
+    if (rivalScreenInfo && !overlayOpen && !runFinished && !runCrashed) {
+      const pad = 42;
+      const offScreen = rivalScreenInfo.sx < pad || rivalScreenInfo.sx > w - pad
+        || rivalScreenInfo.sy < pad || rivalScreenInfo.sy > h - pad;
+      if (offScreen) {
+        const cx = w * 0.5, cy = h * 0.5;
+        const dx = rivalScreenInfo.sx - cx, dy = rivalScreenInfo.sy - cy;
+        const ang = Math.atan2(dy, dx);
+        const rx = Math.max(1, w * 0.5 - 52);
+        const ry = Math.max(1, h * 0.5 - 88);
+        const t = 1 / Math.max(Math.abs(Math.cos(ang)) / rx, Math.abs(Math.sin(ang)) / ry, 0.0001);
+        const ix = cx + Math.cos(ang) * t;
+        const iy = cy + Math.sin(ang) * t;
+        ctx.save();
+        ctx.translate(ix, iy);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(10, 0);
+        ctx.lineTo(-6, -6);
+        ctx.lineTo(-4, 0);
+        ctx.lineTo(-6, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const distTxt = `${rivalScreenInfo.name} ${Math.abs(rivalScreenInfo.gapM)}m`;
+        const lx = Math.max(58, Math.min(w - 58, ix - Math.cos(ang) * 26));
+        const ly = Math.max(82, Math.min(h - 92, iy - Math.sin(ang) * 20));
+        const lw = ctx.measureText(distTxt).width + 10;
+        ctx.fillStyle = 'rgba(19, 26, 38, 0.88)';
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(lx - lw * 0.5, ly - 8.5, lw, 17, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fca5a5';
+        ctx.fillText(distTxt, lx, ly + 0.5);
+        ctx.restore();
+      }
+    }
   }
 
   function renderMinimap() {
@@ -4818,9 +5213,39 @@ function getCarGhostStorageKey(courseId, carKey) {
         miniCtx.stroke();
       }
       const unlimDotColor = selectedCarKey === 'F1' ? '#ff2e55' : (selectedCarKey === 'ZXRR' ? '#39e75f' : (selectedCarKey === 'QUATTRO' ? '#facc15' : '#00f0ff'));
-      miniCtx.fillStyle = unlimDotColor;
+      if (gameMode === MODE_BATTLE && rivalState) {
+        if (activeCourse.finishNodeIdx >= startI && activeCourse.finishNodeIdx <= endI) {
+          const fn = activeNodes[activeCourse.finishNodeIdx];
+          miniCtx.fillStyle = '#ffffff';
+          miniCtx.fillRect((fn.x - car.x) * radarScale - 3, (fn.y - car.y) * radarScale - 3, 6, 6);
+        }
+        const rx = (rivalState.x - car.x) * radarScale;
+        const ry = (rivalState.y - car.y) * radarScale;
+        miniCtx.fillStyle = '#ef4444';
+        miniCtx.beginPath(); miniCtx.arc(rx, ry, 4.2, 0, Math.PI * 2); miniCtx.fill();
+        miniCtx.strokeStyle = '#fef2f2';
+        miniCtx.lineWidth = 1.1;
+        miniCtx.stroke();
+      }
+      miniCtx.fillStyle = gameMode === MODE_BATTLE ? '#f59e0b' : unlimDotColor;
       miniCtx.beginPath(); miniCtx.arc(0, 0, 4, 0, Math.PI * 2); miniCtx.fill();
       miniCtx.restore();
+
+      // Marathon Stage Progress Bar (Rival vs Player from 0% to 100%)
+      if (gameMode === MODE_BATTLE && rivalState && activeCourse) {
+        const spanS = Math.max(1, activeCourse.finishS - activeCourse.startS);
+        const pFrac = Math.max(0, Math.min(1, (car.s - activeCourse.startS) / spanS));
+        const rFrac = Math.max(0, Math.min(1, (rivalState.s - activeCourse.startS) / spanS));
+        const bx = 10, bw = mw - 20, by = mh - 10;
+        miniCtx.fillStyle = 'rgba(11, 15, 23, 0.85)';
+        miniCtx.fillRect(bx - 2, by - 5, bw + 4, 10);
+        miniCtx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        miniCtx.fillRect(bx, by - 1.5, bw, 3);
+        miniCtx.fillStyle = '#ef4444';
+        miniCtx.beginPath(); miniCtx.arc(bx + bw * rFrac, by, 3.2, 0, Math.PI * 2); miniCtx.fill();
+        miniCtx.fillStyle = '#f59e0b';
+        miniCtx.beginPath(); miniCtx.arc(bx + bw * pFrac, by, 3.2, 0, Math.PI * 2); miniCtx.fill();
+      }
     }
   }
 
@@ -4891,6 +5316,54 @@ function getCarGhostStorageKey(courseId, carKey) {
         }
         dom.btnWeatherHud.classList.toggle('rain-on', taAtmo.rainIntensity > 0.2 || taAtmo.surfaceWetness > 0.35);
       }
+    } else if (gameMode === MODE_BATTLE && battleState && rivalState) {
+      const nextPrimary = formatTime(runTime);
+      if (hudCache.primary !== nextPrimary) {
+        hudCache.primary = nextPrimary;
+        dom.valPrimary.textContent = nextPrimary;
+      }
+      const spanS = Math.max(1, activeCourse.finishS - activeCourse.startS);
+      const pct = Math.max(0, Math.min(100, Math.round(((car.s - activeCourse.startS) / spanS) * 100)));
+      const nextSecondary = `${pct}%`;
+      if (hudCache.secondary !== nextSecondary) {
+        hudCache.secondary = nextSecondary;
+        dom.valSecondary.textContent = nextSecondary;
+      }
+      const pen = battleState.penaltySeconds || 0;
+      const nextTertiary = pen > 0 ? `+${pen.toFixed(1)}s` : '0.0s';
+      if (hudCache.tertiary !== nextTertiary) {
+        hudCache.tertiary = nextTertiary;
+        dom.valTertiary.textContent = nextTertiary;
+        dom.valTertiary.classList.toggle('penalty-active', pen > 0);
+      }
+      const nextDeltaLbl = `vs ${rivalState.name}`;
+      if (dom.lblDelta && hudCache.deltaLabel !== nextDeltaLbl) {
+        hudCache.deltaLabel = nextDeltaLbl;
+        dom.lblDelta.textContent = nextDeltaLbl;
+      }
+      if (hudCache.deltaShow !== 'flex') {
+        hudCache.deltaShow = 'flex';
+        dom.deltaRow.style.display = 'flex';
+      }
+      const gapM = Math.round((car.s - rivalState.s) / 14);
+      const nextDeltaTxt = gapM >= 0 ? `+${gapM}m LEAD` : `${gapM}m CHASE`;
+      const nextDeltaCls = gapM >= 0 ? 'stat-val ahead' : 'stat-val behind';
+      if (hudCache.deltaText !== nextDeltaTxt) {
+        hudCache.deltaText = nextDeltaTxt;
+        dom.valDelta.textContent = nextDeltaTxt;
+      }
+      if (hudCache.deltaCls !== nextDeltaCls) {
+        hudCache.deltaCls = nextDeltaCls;
+        dom.valDelta.className = nextDeltaCls;
+      }
+      const bAtmo = getActiveAtmosphere();
+      if (dom.btnWeatherHud) {
+        if (hudCache.weatherHud !== bAtmo.label) {
+          hudCache.weatherHud = bAtmo.label;
+          dom.btnWeatherHud.textContent = bAtmo.label;
+        }
+        dom.btnWeatherHud.classList.toggle('rain-on', bAtmo.rainIntensity > 0.2 || bAtmo.surfaceWetness > 0.35);
+      }
     } else {
       const cleared = Math.max(0, scoreState.sectorsCleared - 1);
       const nextPrimary = `${cleared} (${(scoreState.distanceMeters / 1000).toFixed(1)}KM)`;
@@ -4923,6 +5396,49 @@ function getCarGhostStorageKey(courseId, carKey) {
           dom.btnWeatherHud.textContent = atmo.label;
         }
         dom.btnWeatherHud.classList.toggle('rain-on', atmo.rainIntensity > 0.2 || atmo.surfaceWetness > 0.35);
+      }
+    }
+
+    // Sync Rival Battle Contact Penalty Slowdown Banner (yields to Engine Fire if on fire)
+    if (dom.penaltyBanner) {
+      const showPenalty = Boolean(
+        gameMode === MODE_BATTLE
+        && battleState
+        && battleState.slowdownTimer > 0
+        && !(damageEnabled && carStatus.onFire)
+        && !overlayOpen
+        && !runFinished
+        && !runCrashed
+        && !replayState.active
+      );
+      const isHeavy = Boolean(battleState && battleState.lastPenaltyAmount >= 3.0);
+      const nextPenCls = showPenalty
+        ? (isHeavy ? 'penalty-banner visible heavy' : 'penalty-banner visible')
+        : 'penalty-banner';
+      if (hudCache.penCls !== nextPenCls) {
+        hudCache.penCls = nextPenCls;
+        dom.penaltyBanner.className = nextPenCls;
+      }
+      if (showPenalty) {
+        const nextTitle = isHeavy ? 'Heavy Contact' : 'Contact Penalty';
+        if (dom.penaltyBannerTitle && hudCache.penTitle !== nextTitle) {
+          hudCache.penTitle = nextTitle;
+          dom.penaltyBannerTitle.textContent = nextTitle;
+        }
+        const nextAmt = `+${battleState.lastPenaltyAmount.toFixed(1)}s`;
+        if (dom.penaltyBannerAmt && hudCache.penAmt !== nextAmt) {
+          hudCache.penAmt = nextAmt;
+          dom.penaltyBannerAmt.textContent = nextAmt;
+        }
+        const nextSub = `Power Cut ${battleState.slowdownTimer.toFixed(1)}s`;
+        if (dom.penaltyBannerSub && hudCache.penSub !== nextSub) {
+          hudCache.penSub = nextSub;
+          dom.penaltyBannerSub.textContent = nextSub;
+        }
+        if (dom.penaltyBannerFill) {
+          const ratio = Math.max(0, Math.min(1, battleState.slowdownTimer / Math.max(0.1, battleState.slowdownDuration)));
+          dom.penaltyBannerFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+        }
       }
     }
 
@@ -5655,7 +6171,9 @@ function getCarGhostStorageKey(courseId, carKey) {
       launchGame(false);
       showBannerToast('Quick Restart', 'Hold Gas to Launch', 1400);
     } else if (code === 'KeyM') {
-      const nextMode = gameMode === MODE_TA ? MODE_DAILY : (gameMode === MODE_DAILY ? MODE_UNLIM : MODE_TA);
+      const nextMode = gameMode === MODE_TA
+        ? MODE_BATTLE
+        : (gameMode === MODE_BATTLE ? MODE_DAILY : (gameMode === MODE_DAILY ? MODE_UNLIM : MODE_TA));
       setMode(nextMode, !overlayOpen);
     } else if (code === 'Escape' || code === 'KeyP') {
       if (overlayOpen && !runFinished && !runCrashed && hasLaunchedOnce) {
@@ -5823,13 +6341,26 @@ function getCarGhostStorageKey(courseId, carKey) {
   });
 
   bindBtn(dom.cardTimeAttack, () => { if (gameMode !== MODE_TA) setMode(MODE_TA, false); });
+  bindBtn(dom.cardBattle, () => { if (gameMode !== MODE_BATTLE) setMode(MODE_BATTLE, false); });
   bindBtn(dom.cardDaily, () => { if (gameMode !== MODE_DAILY) setMode(MODE_DAILY, false); });
   bindBtn(dom.cardUnlimited, () => { if (gameMode !== MODE_UNLIM) setMode(MODE_UNLIM, false); });
+  bindBtn(dom.btnRerollBattle, () => {
+    ensureBattleStage(true);
+    dom.resultBanner.classList.remove('visible', 'crash');
+    resetRun();
+  });
 
   for (const cKey of COURSE_ORDER) {
     bindBtn(dom[`btnTrack${cKey}`], () => selectCourse(cKey, false));
   }
   bindBtn(dom.btnTrackHud, () => {
+    if (gameMode === MODE_BATTLE) {
+      ensureBattleStage(true);
+      dom.resultBanner.classList.remove('visible', 'crash');
+      resetRun();
+      showBannerToast(`New Rival Pass`, activeCourse.name, 1600);
+      return;
+    }
     if (gameMode === MODE_DAILY) {
       showBannerToast(
         `Daily · ${activeCourse.name}`,

@@ -286,9 +286,10 @@ export function queryLeaderboard(entries, { carFilter = 'ALL', tierFilter = 'ALL
 }
 
 export function groupLeaderboardByTier(entries, { tierFilter = 'ALL', sortBy = 'TIME', scope = 'ALL', currentUid = null } = {}) {
+  const orderedTiers = [...CAR_TIERS].reverse();
   const targetTiers = (tierFilter && tierFilter !== 'ALL')
-    ? CAR_TIERS.filter((t) => t.id === tierFilter)
-    : CAR_TIERS;
+    ? orderedTiers.filter((t) => t.id === tierFilter)
+    : orderedTiers;
 
   const sections = [];
   for (const tier of targetTiers) {
@@ -318,7 +319,7 @@ export function isTopFiveInClass(entries, courseId, carKey, candidateTime, owner
 export function getTierSummary(entries, currentUid = null) {
   const list = Array.isArray(entries) ? entries : [];
 
-  return CAR_TIERS.map((tier) => {
+  return [...CAR_TIERS].reverse().map((tier) => {
     const tierRuns = list.filter((e) => getCarTierId(e.carKey) === tier.id);
     let leader = null;
     for (const e of tierRuns) {

@@ -9,7 +9,8 @@ import {
   getMsUntilNextDailyReset,
   formatDailyCountdown,
   formatDailyDateLabel,
-  buildDailyCourse
+  buildDailyCourse,
+  buildRivalBattleCourse
 } from '../track.js';
 import {
   VALID_CARS,
@@ -62,6 +63,16 @@ import {
   getTireTempGripFactor,
   computeDamageEffects
 } from '../damage.js';
+import {
+  pickTougeRival,
+  createBattleState,
+  createRivalState,
+  stepRivalAI,
+  resolveCarToCarOBB,
+  applyCarToCarCollision,
+  stepBattleTimers,
+  evaluateBattleOutcome
+} from '../rival.js';
 
 const CAR_ORDER = ['AE86', 'RX7', 'GTR', 'QUATTRO', 'GT3RS', 'AMGGT3', 'JESKO', 'VALKYRIE', 'F1', 'ZXRR'];
 
@@ -813,7 +824,7 @@ test('online leaderboard categorizes records, filters, and table standings by ca
 
   const summaries = getTierSummary(entries, 'u1');
   assert.equal(summaries.length, 4);
-  assert.deepEqual(summaries.map((s) => s.tierId), ['TOUGE', 'GT3', 'HYPER', 'PROTO']);
+  assert.deepEqual(summaries.map((s) => s.tierId), ['PROTO', 'HYPER', 'GT3', 'TOUGE']);
 
   const t1 = summaries.find((s) => s.tierId === 'TOUGE');
   assert.equal(t1.entryCount, 2);
@@ -831,15 +842,16 @@ test('online leaderboard categorizes records, filters, and table standings by ca
   assert.equal(t3.entryCount, 0);
   assert.equal(t3.bestTime, null);
 
-  // Grouped view omits empty tiers when tierFilter === 'ALL' and ranks 1..N inside each tier
+  // Grouped view puts highest tiers on top and omits empty tiers when tierFilter === 'ALL'
   const allGroups = groupLeaderboardByTier(entries, { tierFilter: 'ALL', sortBy: 'TIME', scope: 'ALL', currentUid: 'u1' });
-  assert.deepEqual(allGroups.map((g) => g.tier.id), ['TOUGE', 'GT3', 'PROTO']);
-  assert.equal(allGroups[0].rows[0].rank, 1);
-  assert.equal(allGroups[0].rows[0].carKey, 'RX7');
-  assert.equal(allGroups[0].rows[0].isTierRecord, true);
-  assert.equal(allGroups[0].rows[1].rank, 2);
-  assert.equal(allGroups[0].rows[1].carKey, 'AE86');
-  assert.equal(allGroups[0].rows[1].isTierRecord, false);
+  assert.deepEqual(allGroups.map((g) => g.tier.id), ['PROTO', 'GT3', 'TOUGE']);
+  const tougeGroup = allGroups.find((g) => g.tier.id === 'TOUGE');
+  assert.equal(tougeGroup.rows[0].rank, 1);
+  assert.equal(tougeGroup.rows[0].carKey, 'RX7');
+  assert.equal(tougeGroup.rows[0].isTierRecord, true);
+  assert.equal(tougeGroup.rows[1].rank, 2);
+  assert.equal(tougeGroup.rows[1].carKey, 'AE86');
+  assert.equal(tougeGroup.rows[1].isTierRecord, false);
 
   // Filtering to GT3 returns only GT3 tier entries
   const gt3Only = groupLeaderboardByTier(entries, { tierFilter: 'GT3', sortBy: 'DRIFT', scope: 'ALL', currentUid: 'u1' });
@@ -1105,6 +1117,130 @@ test('fire only ignites on total car destruction or 300+ km/h wall slam and fail
   }
   assert.equal(overheatIgnited, true, 'extreme overheat on a ruined engine should ignite fire');
   assert.equal(hot.onFire, true);
+});
+
+test('buildRivalBattleCourse generates a ~3-minute non-overlapping random mountain pass scaled to car pace', () => {
+  const tougePass = buildRivalBattleCourse(424242, { targetSeconds: 180, carMaxSpeed: 750 });
+  const hyperPass = buildRivalBattleCourse(424242, { targetSeconds: 180, carMaxSpeed: 1280 });
+  const otherSeedPass = buildRivalBattleCourse(987654, { targetSeconds: 180, carMaxSpeed: 750 });
+
+  assert.equal(tougePass.isRivalBattle, true);
+  assert.ok(tougePass.nodes.length >= 3500, `expected marathon node count >= 3500, got ${tougePass.nodes.length}`);
+  assert.ok(tougePass.finishS - tougePass.startS >= 88000, `touge marathon should be >= 88,000 units (~3 min), got ${tougePass.finishS - tougePass.startS}`);
+  assert.ok(hyperPass.finishS - hyperPass.startS > (tougePass.finishS - tougePass.startS) * 1.4, 'hypercar ~3-min pass should scale longer than street tier');
+  assert.equal(tougePass.nodes[tougePass.startNodeIdx + 3].marker, 'START_GANTRY');
+  assert.equal(tougePass.nodes[tougePass.finishNodeIdx].marker, 'FINISH_GANTRY');
+
+  // Distinct seeds generate distinct passes
+  const differs = tougePass.name !== otherSeedPass.name
+    || tougePass.nodes.length !== otherSeedPass.nodes.length
+    || Math.abs(tougePass.nodes[400].x - otherSeedPass.nodes[400].x) > 5;
+  assert.equal(differs, true, 'different seeds should produce distinct random passes');
+
+  // Verify every node is finite, wide enough for 2-wide racing, and strictly forward-monotonic (zero overlap)
+  const dirX = Math.cos(-Math.PI * 0.5);
+  const dirY = Math.sin(-Math.PI * 0.5);
+  let prevProj = -Infinity;
+  for (let i = 0; i < tougePass.nodes.length; i++) {
+    const n = tougePass.nodes[i];
+    assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.s));
+    assert.ok(n.halfWidth >= 106 && n.halfWidth <= 145, `wide 2-car width expected, got ${n.halfWidth}`);
+    const fwdProj = n.x * dirX + n.y * dirY;
+    assert.ok(fwdProj > prevProj - 1e-6, `node ${i} should advance strictly along pass axis without looping back`);
+    prevProj = fwdProj;
+  }
+});
+
+test('AI touge rival drives cleanly along the pass, detects real OBB collisions, and enforces contact penalties', () => {
+  const pass = buildRivalBattleCourse(1337, { targetSeconds: 180, carMaxSpeed: 760 });
+  const rivalProf = pickTougeRival('AE86', 1337);
+  assert.equal(rivalProf.tierId, 'TOUGE');
+  assert.notEqual(rivalProf.carKey, 'AE86', 'rival should drive a distinct car within the same tier');
+
+  const rivalSpec = { maxSpeed: 770, accel: 615, brakePower: 740, halfLen: 22, halfWid: 11, downforce: 0 };
+  const playerSpec = { maxSpeed: 750, accel: 590, brakePower: 720, halfLen: 22, halfWid: 11, downforce: 0 };
+  const battle = createBattleState(rivalProf);
+  const rival = createRivalState(pass, rivalProf, rivalSpec);
+
+  // Spawn player cleanly in right lane (+34) next to rival in left lane (-34) -> zero initial collision
+  const spawn = pass.nodes[pass.startNodeIdx];
+  const snx = -Math.sin(spawn.angle);
+  const sny = Math.cos(spawn.angle);
+  const player = {
+    x: spawn.x + snx * 34,
+    y: spawn.y + sny * 34,
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    angle: spawn.angle,
+    angVel: 0,
+    s: spawn.s,
+    latOffset: 34
+  };
+
+  assert.equal(resolveCarToCarOBB(player, playerSpec, rival, rivalSpec).collided, false, 'side-by-side launch lanes must not collide');
+
+  // Drive AI rival for 2 seconds -> must accelerate smoothly and stay within track guardrails
+  for (let i = 0; i < 120; i++) {
+    stepRivalAI(rival, pass, player, rivalSpec, 1 / 60, { wetness: 0, runTime: i / 60 });
+  }
+  assert.ok(rival.speed > 320, `AI rival should accelerate strongly (got ${rival.speed.toFixed(1)})`);
+  assert.ok(rival.s > spawn.s + 250, 'AI rival should advance down the pass');
+  const curNode = pass.nodes[rival.nearestArrayIdx];
+  assert.ok(Math.abs(rival.latOffset) <= curNode.halfWidth, 'AI rival must stay inside guardrails');
+
+  // Force a real OBB overlap (light side rub) -> separates cars + adds +1.5s penalty & slowdown
+  player.x = rival.x + 12;
+  player.y = rival.y;
+  player.angle = rival.angle;
+  player.vx = rival.vx - 80;
+  player.vy = rival.vy;
+  const lightHit = applyCarToCarCollision(player, playerSpec, rival, rivalSpec, battle);
+  assert.equal(lightHit.collided, true, 'overlapping OBBs must trigger real collision');
+  assert.equal(lightHit.penalized, true, 'first contact must award penalty');
+  assert.equal(lightHit.penaltyAdded, 1.5);
+  assert.equal(battle.penaltySeconds, 1.5);
+  assert.ok(battle.slowdownTimer > 1.0 && battle.slowdownCap < 0.8, 'contact penalty should trigger speed limiter');
+
+  // Immediate next tick while contactCooldown > 0 must NOT double-penalize the same rub
+  player.x = rival.x + 8;
+  player.y = rival.y;
+  const spamHit = applyCarToCarCollision(player, playerSpec, rival, rivalSpec, battle);
+  assert.equal(spamHit.collided, true);
+  assert.equal(spamHit.penalized, false, 'cooldown should prevent double-penalizing the same rub');
+  assert.equal(battle.penaltySeconds, 1.5);
+
+  // Expire cooldown & trigger heavy ram (relSpeed >= 165) -> +3.0s heavy penalty
+  stepBattleTimers(battle, 1.1);
+  player.x = rival.x + 10;
+  player.y = rival.y;
+  player.vx = rival.vx - 260;
+  player.vy = rival.vy;
+  const heavyHit = applyCarToCarCollision(player, playerSpec, rival, rivalSpec, battle);
+  assert.equal(heavyHit.penalized, true);
+  assert.equal(heavyHit.severity, 'heavy');
+  assert.equal(heavyHit.penaltyAdded, 3.0);
+  assert.equal(battle.penaltySeconds, 4.5);
+
+  // Evaluate outcomes: clean win, penalty-induced defeat, and raw defeat
+  const cleanWin = evaluateBattleOutcome({
+    playerTime: 178.2,
+    penaltySeconds: 0,
+    rivalFinished: true,
+    rivalFinishTime: 180.4
+  });
+  assert.equal(cleanWin.won, true);
+  assert.equal(cleanWin.cleanRun, true);
+
+  const penDefeat = evaluateBattleOutcome({
+    playerTime: 178.2,
+    penaltySeconds: 4.5,
+    rivalFinished: true,
+    rivalFinishTime: 180.4
+  });
+  assert.equal(penDefeat.won, false);
+  assert.equal(penDefeat.lostDueToPenalty, true, 'crossing first but losing after penalties should flag lostDueToPenalty');
+  assert.equal(penDefeat.playerAdjustedTime, 182.7);
 });
 
 

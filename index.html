@@ -91,6 +91,20 @@
       </div>
     </div>
 
+    <!-- RIVAL BATTLE CONTACT PENALTY SLOWDOWN BANNER -->
+    <div class="penalty-banner" id="penaltyBanner" role="status" aria-live="polite">
+      <div class="pb-top">
+        <span class="pb-title" id="penaltyBannerTitle">Contact Penalty</span>
+        <span class="fw-sep" aria-hidden="true">&middot;</span>
+        <span class="pb-amt" id="penaltyBannerAmt">+1.5s</span>
+        <span class="fw-sep" aria-hidden="true">&middot;</span>
+        <span class="pb-sub" id="penaltyBannerSub">Power Cut 1.4s</span>
+      </div>
+      <div class="pb-bar-track">
+        <div class="pb-bar-fill" id="penaltyBannerFill"></div>
+      </div>
+    </div>
+
     <div class="hud-bottom">
       <div class="controls-bar" role="toolbar" aria-label="Quick race controls">
         <button type="button" class="hud-btn" id="btnTrackHud">Mt. Akina</button>
@@ -177,7 +191,7 @@
             <div class="mc-tag" id="taCardTag">Mt. Akina &middot; AE86 Ghost</div>
             <div class="mc-title">TIME-ATTACK</div>
             <div class="mc-body">
-              Race iconic Touge &amp; GP courses against your PB and #1 World Record Ghosts with live split deltas and online rankings.
+              Attack iconic Touge &amp; GP circuits against PB &amp; #1 World Record Ghosts with online rankings.
             </div>
             <div class="mc-record">
               <span><span id="ovCarBestLbl">AE86 Best</span> <strong id="ovBestTime" class="amber-txt">--:--.--</strong></span>
@@ -185,11 +199,23 @@
             </div>
           </button>
 
+          <button type="button" class="mode-card battle-card" id="cardBattle" aria-pressed="false">
+            <div class="mc-tag" id="battleCardTag">~3 Min Pass &middot; 1v1 AI</div>
+            <div class="mc-title">RIVAL BATTLE</div>
+            <div class="mc-body">
+              Head-to-head touge duel on a long random mountain pass. Real car hitboxes &amp; contact penalties.
+            </div>
+            <div class="mc-record">
+              <span>Wins <strong id="ovBattleWins" class="crimson-txt">0</strong></span>
+              <span>Best <strong id="ovBattleBest">--:--.--</strong></span>
+            </div>
+          </button>
+
           <button type="button" class="mode-card daily-card" id="cardDaily" aria-pressed="false">
             <div class="mc-tag" id="dailyCardTag">Daily Map &middot; Today</div>
             <div class="mc-title">DAILY MAP</div>
             <div class="mc-body" id="dailyCardBody">
-              One brand-new seeded track every day. Drill it repeatedly with R for the best time before the map changes at 00:00 UTC.
+              One seeded pass every day. Drill it with R for the fastest time before reset at 00:00 UTC.
             </div>
             <div class="mc-record">
               <span><span id="ovDailyCarBestLbl">AE86 Best</span> <strong id="ovDailyBestTime" class="emerald-txt">--:--.--</strong></span>
@@ -201,10 +227,10 @@
             <div class="mc-tag">Procedural Sudden-Death</div>
             <div class="mc-title">UNLIMITED SHUFFLE</div>
             <div class="mc-body">
-              Endless chained mountain sectors with dynamic Dusk-to-Dawn weather shifts (Rain, Fog, Night). Heavy impacts end the run.
+              Endless chained sectors with Dusk-to-Dawn weather shifts. Heavy wall impacts end the run.
             </div>
             <div class="mc-record">
-              <span>High Score <strong id="ovHighScore" class="cyan-txt">0</strong></span>
+              <span>High <strong id="ovHighScore" class="cyan-txt">0</strong></span>
               <span>Sectors <strong id="ovMaxSectors">0</strong></span>
             </div>
           </button>
@@ -221,6 +247,21 @@
             <span class="daily-timer-lbl">Next Map In</span>
             <strong class="daily-timer-val" id="dailyBannerCountdown">--:--:--</strong>
           </div>
+        </div>
+
+        <!-- RIVAL BATTLE RANDOM ~3 MIN PASS BANNER -->
+        <div class="battle-banner hidden" id="battleBanner">
+          <div class="battle-banner-main">
+            <div class="battle-banner-top">
+              <span class="battle-banner-kicker">1V1 TOUGE MARATHON</span>
+              <strong class="battle-banner-title" id="battleBannerPass">KUROHIME PASS</strong>
+              <span class="battle-banner-meta" id="battleBannerMeta">~3.0 min &middot; 11.4 km &middot; Contact Penalties On</span>
+            </div>
+            <div class="battle-banner-rival" id="battleBannerRival">
+              Rival: <strong>KEISUKE</strong> &middot; RX-7 FD3S &middot; Same-Tier Duel
+            </div>
+          </div>
+          <button type="button" class="battle-reroll-btn" id="btnRerollBattle">New Pass</button>
         </div>
 
         <!-- TIME-ATTACK COURSE SELECTOR -->

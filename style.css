@@ -74,6 +74,7 @@ input:focus-visible {
 .amber-txt { color: var(--amber); }
 .cyan-txt { color: var(--cyan); }
 .emerald-txt { color: var(--emerald); }
+.crimson-txt { color: #f87171; }
 
 /* Keep background clean behind initial title modal & during replay */
 body[data-state="title"] #hud,
@@ -100,6 +101,7 @@ body[data-gfx="low"] .replay-bar,
 body[data-gfx="low"] .replay-key-hud,
 body[data-gfx="low"] #overlay,
 body[data-gfx="low"] #paceNote,
+body[data-gfx="low"] .penalty-banner,
 body[data-gfx="low"] .start-hint {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -163,6 +165,10 @@ body[data-gfx="low"] .replay-key-hud {
   border-color: rgba(16, 185, 129, 0.55);
 }
 
+.telemetry-card.battle-border {
+  border-color: rgba(239, 68, 68, 0.58);
+}
+
 .mode-badge {
   font-size: 11px;
   font-weight: 700;
@@ -179,6 +185,10 @@ body[data-gfx="low"] .replay-key-hud {
 
 .mode-badge.daily {
   color: var(--emerald);
+}
+
+.mode-badge.battle {
+  color: #f87171;
 }
 
 .hud-atmo {
@@ -247,6 +257,10 @@ body[data-gfx="low"] .replay-key-hud {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
+}
+
+.stat-val-sm.penalty-active {
+  color: #f87171;
 }
 
 .stat-val.highlight {
@@ -526,6 +540,85 @@ body[data-gfx="low"] .replay-key-hud {
   width: 100%;
   height: 100%;
   background: linear-gradient(90deg, #ef4444, #f97316, #fbbf24);
+  transform-origin: left center;
+  transform: scaleX(1);
+}
+
+/* RIVAL BATTLE CONTACT PENALTY BANNER */
+.penalty-banner {
+  position: fixed;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 296px;
+  padding: 8px 14px 7px;
+  background: rgba(24, 15, 20, 0.94);
+  border: 1px solid rgba(239, 68, 68, 0.72);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.08s ease, visibility 0.08s ease;
+}
+
+.penalty-banner.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.penalty-banner.heavy {
+  border-color: #ef4444;
+  background: rgba(38, 12, 16, 0.96);
+}
+
+.pb-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  white-space: nowrap;
+}
+
+.pb-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fca5a5;
+}
+
+.pb-amt {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+}
+
+.pb-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.pb-bar-track {
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pb-bar-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #ef4444, #f59e0b);
   transform-origin: left center;
   transform: scaleX(1);
 }
@@ -1106,11 +1199,11 @@ body[data-gfx="low"] .replay-key-hud {
   line-height: 1.4;
 }
 
-/* MODE CARDS (3-COL WITH TIME-ATTACK, DAILY MAP, UNLIMITED) */
+/* MODE CARDS (4-COL WITH TIME-ATTACK, RIVAL BATTLE, DAILY MAP, UNLIMITED) */
 .mode-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
   margin-bottom: 10px;
 }
 
@@ -1123,7 +1216,7 @@ body[data-gfx="low"] .replay-key-hud {
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: 9px 10px;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
@@ -1138,6 +1231,11 @@ body[data-gfx="low"] .replay-key-hud {
   background: rgba(245, 158, 11, 0.08);
 }
 
+.mode-card.selected-battle {
+  border-color: var(--crimson);
+  background: rgba(239, 68, 68, 0.09);
+}
+
 .mode-card.selected-daily {
   border-color: var(--emerald);
   background: rgba(16, 185, 129, 0.09);
@@ -1149,15 +1247,19 @@ body[data-gfx="low"] .replay-key-hud {
 }
 
 .mc-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--amber);
   margin-bottom: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mode-card.battle-card .mc-tag {
+  color: #f87171;
 }
 
 .mode-card.daily-card .mc-tag {
@@ -1170,37 +1272,37 @@ body[data-gfx="low"] .replay-key-hud {
 
 .mc-title {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 800;
   font-style: italic;
   letter-spacing: 0.03em;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
   color: var(--text-primary);
 }
 
 .mc-body {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-secondary);
-  line-height: 1.4;
-  margin-bottom: 9px;
+  line-height: 1.35;
+  margin-bottom: 8px;
   flex: 1;
 }
 
 .mc-record {
-  font-size: 11.5px;
+  font-size: 10.5px;
   color: var(--text-secondary);
   border-top: 1px solid rgba(255, 255, 255, 0.07);
-  padding-top: 7px;
+  padding-top: 6px;
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   white-space: nowrap;
 }
 
 .mc-record strong {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  margin-left: 3px;
+  margin-left: 2px;
 }
 
 .daily-banner {
@@ -1265,6 +1367,86 @@ body[data-gfx="low"] .replay-key-hud {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--emerald);
+}
+
+/* RIVAL BATTLE ACTIVE STAGE BANNER */
+.battle-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.46);
+}
+
+.battle-banner-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.battle-banner-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.battle-banner-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #f87171;
+}
+
+.battle-banner-title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.battle-banner-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.battle-banner-rival {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.battle-banner-rival strong {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.battle-reroll-btn {
+  flex-shrink: 0;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  border-radius: var(--radius-sm);
+  color: #fecaca;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.battle-reroll-btn:hover {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #ffffff;
 }
 
 /* COURSE, GARAGE, WEATHER & PACE NOTES (EXACT ORIGINAL PLACING) */
@@ -2353,6 +2535,12 @@ body[data-gfx="low"] .replay-key-hud {
   color: var(--ink-on-amber);
 }
 
+.start-btn.crimson-btn {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #ffffff;
+}
+
 .start-btn:hover {
   background: var(--amber-hover);
   border-color: var(--amber-hover);
@@ -2366,6 +2554,11 @@ body[data-gfx="low"] .replay-key-hud {
 .start-btn.emerald-btn:hover {
   background: #34d399;
   border-color: #34d399;
+}
+
+.start-btn.crimson-btn:hover {
+  background: #f87171;
+  border-color: #f87171;
 }
 
 .start-btn:active {
@@ -2632,7 +2825,7 @@ body[data-gfx="low"] .replay-key-hud {
 
 @media (max-width: 960px) {
   .mode-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
   .setup-row {
     grid-template-columns: repeat(2, 1fr);

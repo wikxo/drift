@@ -1178,6 +1178,104 @@ export class TougeAudio {
     return course;
   }
 
+  const RIVAL_PASS_PREFIXES = [
+    'AKAGI', 'MYOGI', 'HARUNA', 'TSUKUBA', 'HAKONE', 'MOMIJI',
+    'SHOUMARU', 'TATEYAMA', 'ENSHU', 'KUROGANE', 'NIKKO', 'SHIRAKAWA',
+    'AZUMA', 'KIRIFURI', 'YATSU', 'KISO', 'TOGAKUSHI', 'ZAO'
+  ];
+
+  const RIVAL_PASS_SUFFIXES = [
+    'LONG PASS', 'MARATHON', 'TOUGE RUN', 'MIDNIGHT DESCENT', 'GRAND RIDGE', 'SUMMIT DUEL'
+  ];
+
+  const RIVAL_CHAPTERS = [
+    { name: 'SUMMIT LAUNCH', pool: ['WIDE_SWEEPER', 'HIGH_SPEED_KINK', 'CHICANE_SBEND'] },
+    { name: 'PINE HAIRPINS', pool: ['TIGHT_HAIRPIN', 'DOUBLE_APEX', 'CHICANE_SBEND'] },
+    { name: 'RIDGE SWEEPERS', pool: ['WIDE_SWEEPER', 'DOUBLE_APEX', 'HIGH_SPEED_KINK'] },
+    { name: 'GORGE SWITCHBACKS', pool: ['TIGHT_HAIRPIN', 'TIGHT_HAIRPIN', 'CHICANE_SBEND'] },
+    { name: 'VALLEY EXPRESS', pool: ['HIGH_SPEED_KINK', 'WIDE_SWEEPER', 'CHICANE_SBEND'] },
+    { name: 'FINAL DESCENT', pool: ['DOUBLE_APEX', 'TIGHT_HAIRPIN', 'WIDE_SWEEPER'] }
+  ];
+
+  /**
+   * Builds a long (~3-minute) randomly generated mountain pass specifically sized
+   * for AI Touge Rival Battles with wide enough lanes for side-by-side overtaking
+   * and strictly forward-monotonic geometry (zero self-intersections).
+   */
+  export function buildRivalBattleCourse(seedInput = Date.now(), options = {}) {
+    const seedStr = String(seedInput);
+    const rng = createSeededRng(hashSeedString(`MIDNIGHT_TOUGE_RIVAL::${seedStr}`));
+    const targetSeconds = Math.max(120, Math.min(240, Number(options.targetSeconds) || 180));
+    const carMaxSpeed = Math.max(650, Math.min(1500, Number(options.carMaxSpeed) || 750));
+    // Technical touge average pace is ~72% of vehicle top speed
+    const estAvgSpeed = Math.max(520, Math.min(980, carMaxSpeed * 0.72));
+    const targetLength = Math.round(estAvgSpeed * targetSeconds);
+
+    const prefix = RIVAL_PASS_PREFIXES[Math.floor(rng() * RIVAL_PASS_PREFIXES.length)];
+    const suffix = RIVAL_PASS_SUFFIXES[Math.floor(rng() * RIVAL_PASS_SUFFIXES.length)];
+    const stageName = `${prefix} ${suffix}`;
+
+    // Slightly wider mountain touge (118–132 halfWidth) to enable clean 2-wide battles & passing
+    const baseHw = Math.round(120 + rng() * 10);
+    const tb = new TrackBuilder(true, rng);
+    const extraRear = 18;
+    tb.reset(baseHw + 8, extraRear * NODE_STEP, -extraRear * NODE_STEP);
+
+    // Wide opening sprint for clean side-by-side grid launch
+    tb.appendSegment(680 + extraRear * NODE_STEP, 0, 0, `${prefix} BATTLE START`, baseHw + 8, true);
+
+    let sectorId = 1;
+    let lastType = '';
+    const finishReserve = 1200;
+
+    while (tb.curS < targetLength - finishReserve && sectorId <= 140) {
+      const prog = Math.min(0.999, tb.curS / Math.max(1, targetLength));
+      const chapter = RIVAL_CHAPTERS[Math.floor(prog * RIVAL_CHAPTERS.length)];
+
+      let pick = chapter.pool[Math.floor(rng() * chapter.pool.length)];
+      if (pick === lastType) {
+        pick = chapter.pool[(chapter.pool.indexOf(pick) + 1) % chapter.pool.length];
+      }
+      lastType = pick;
+
+      const widthJitter = Math.round((rng() - 0.5) * 14);
+      const sectorHw = Math.max(112, Math.min(138, baseHw + widthJitter));
+      // Progressive intensity: crisp & readable early, sharper hairpins deeper down the mountain
+      const sharpness = (0.88 + prog * 0.22) + (rng() - 0.5) * 0.16;
+      tb.appendModularSector(pick, sectorId, sectorHw, sharpness);
+
+      // Periodic overtaking straights & scenic chutes
+      if (rng() < 0.58) {
+        const chuteLen = Math.round(240 + rng() * 340);
+        tb.appendSegment(chuteLen, 0, sectorId, `${chapter.name} CHUTE`, Math.min(140, sectorHw + 4), false);
+      }
+      sectorId++;
+    }
+
+    // Re-align smoothly toward PASS_AXIS before the final finish sprint
+    const relEnd = tb.curAngle - PASS_AXIS;
+    if (Math.abs(relEnd) > 0.14) {
+      const alignDeg = (-relEnd * 180) / Math.PI;
+      tb.appendTurnDeg(alignDeg, Math.max(baseHw + 185, 350), sectorId, 'FINAL EXIT', baseHw + 6, true);
+    }
+
+    tb.appendSegment(1060, 0, sectorId, `${prefix} FINISH GATE`, baseHw + 8, true);
+
+    const course = finalizeCourse(tb, extraRear, {
+      id: `BATTLE_${seedStr.slice(-6)}`,
+      name: stageName,
+      tag: `RIVAL BATTLE // ~${Math.round(targetSeconds / 60)} MIN RANDOM PASS`,
+      category: 'TOUGE',
+      hasGutters: true,
+      isRivalBattle: true,
+      battleSeed: seedStr,
+      sectorCount: sectorId - 1,
+      estimatedMinutes: Math.round((targetSeconds / 60) * 10) / 10
+    });
+    course.lengthKm = Math.round(((course.finishS - course.startS) / 14000) * 100) / 100;
+    return course;
+  }
+
   export const COURSE_ORDER = ['AKINA', 'IROHAZAKA', 'USUI', 'NURBURGRING', 'SPA', 'SUZUKA'];
   export const SECTOR_POOL = [
     'WIDE_SWEEPER',
@@ -1224,6 +1322,7 @@ export class TougeAudio {
     formatDailyCountdown,
     formatDailyDateLabel,
     buildDailyCourse,
+    buildRivalBattleCourse,
     TougeAudio,
     TrackBuilder,
     getCourse
